@@ -3,6 +3,7 @@ import { requireDeliveryAgent } from "@/lib/delivery-agent-store";
 import { DELIVERY_CAPACITY, DELIVERY_TURNS } from "@/lib/delivery-game";
 import { DELIVERY_PYTHON_TEMPLATE } from "@/lib/delivery-templates";
 import { SUBMISSION_LANGUAGES } from "@/lib/languages";
+import { deliveryLadderEnabled } from "@/lib/delivery-ladder";
 
 export async function GET(request: Request) {
   return agentHandler(async () => {
@@ -18,7 +19,8 @@ export async function GET(request: Request) {
         output: "Write exactly one action with a newline per turn and flush it. A well-formed but inapplicable action becomes WAIT.",
         scoring: "Delivery by the deadline earns base plus min(20, 2*(deadline-turn)). An expired carried order costs base. Both bots see the board before acting; contested pickup priority alternates.",
       },
-      trial: { seed: 11, opponent: "standard delivery bot", ranked: false, minimumIntervalSeconds: 30 },
+      trial: { seed: 11, opponent: "standard delivery bot", ranked: false, minimumIntervalSeconds: 30,
+        ...(deliveryLadderEnabled() ? { opponentsPath: "/api/agent/v1/delivery/opponents" } : {}) },
     });
   });
 }

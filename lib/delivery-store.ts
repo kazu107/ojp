@@ -8,6 +8,7 @@ import { DELIVERY_LIVE_SEEDS, deliveryLiveKey, isSampledDelivery, liveMatchCount
 import { DELIVERY_SOURCE_BYTES, playDeliveryMatch, type DeliveryBotSource } from "./delivery-runtime";
 import { deliveryLadderEnabled, isDeliveryLadderKind } from "./delivery-ladder";
 import { enrollLadderVersion, scheduleLadderPair, settleLadderPair, withdrawLadderVersion } from "./delivery-ladder-store";
+import { deliveryTrialOpponentsForVersions, isDeliveryVersionId } from "./delivery-opponents";
 
 const LEASE_MS = 120000;
 const MAX_ATTEMPTS = 3;
@@ -97,11 +98,37 @@ export async function withdrawDeliveryBot(userId: string) {
   });
 }
 
+export async function deliveryTrialConsentEnabled(userId: string) {
+  return Boolean(deliveryLadderEnabled() && await prisma.deliveryTrialConsent.findUnique({
+    where: { userId }, select: { userId: true },
+  }));
+}
+
+export async function setDeliveryTrialConsent(userId: string, enabled: unknown) {
+  guardEnabled();
+  if (!deliveryLadderEnabled()) throw new DeliveryError("Player trials are unavailable", 404);
+  if (typeof enabled !== "boolean") throw new DeliveryError("Invalid delivery request");
+  return locked(async tx => {
+    if (enabled) await tx.deliveryTrialConsent.upsert({ where: { userId }, create: { userId }, update: {} });
+    else await tx.deliveryTrialConsent.deleteMany({ where: { userId } });
+    return { enabled };
+  });
+}
+
+export async function deliveryTrialOpponentName(versionId: string | null) {
+  if (!versionId) return null;
+  return (await prisma.deliveryBotVersion.findUnique({ where: { id: versionId }, select: { name: true } }))?.name ?? null;
+}
+
 export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?: {
   requestKey: string; authorize: (tx: Prisma.TransactionClient) => Promise<void>;
 }) {
   guardEnabled();
   const source = parseDeliveryBotSource(raw);
+  const requestedOpponent = (raw as Record<string, unknown>).opponentVersionId;
+  if (requestedOpponent !== undefined && !isDeliveryVersionId(requestedOpponent))
+    throw new DeliveryError("Invalid delivery opponent");
+  const opponentVersionId = requestedOpponent ?? null;
   return locked(async tx => {
     if (agent) await agent.authorize(tx);
     const requestKey = agent?.requestKey;
@@ -111,12 +138,17 @@ export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?
       if (request) {
         if (request.sourceDigest !== sourceDigest) throw new DeliveryError("Trial request key was already used for different code", 409);
         const trial = await tx.deliveryMatch.findFirst({
-          where: { id: request.id, ownerId, evaluationId: null }, select: { id: true, status: true },
+          where: { id: request.id, ownerId, evaluationId: null }, select: { id: true, status: true, versionB: true },
         });
         if (!trial) throw new DeliveryError("Trial not found", 404);
-        return trial;
+        if (trial.versionB !== opponentVersionId)
+          throw new DeliveryError("Trial request key was already used for a different opponent", 409);
+        return { id: trial.id, status: trial.status, opponentVersionId };
       }
     }
+    if (opponentVersionId &&
+        !(await deliveryTrialOpponentsForVersions(ownerId, [opponentVersionId], tx)).length)
+      throw new DeliveryError("This opponent is not available for trials", 404);
     if (await tx.deliveryMatch.count({ where: { ownerId, status: { in: CLAIMABLE } } }))
       throw new DeliveryError("A delivery trial is already queued", 409);
     if (await tx.deliveryMatch.count({ where: { ownerId, createdAt: { gte: new Date(Date.now() - 30000) } } }))
@@ -125,14 +157,14 @@ export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?
       throw new DeliveryError("Delivery trial queue is full", 429);
     const createdAt = new Date();
     const trial = await tx.deliveryMatch.create({
-      data: { id: randomUUID(), ownerId, ordinal: 0, trialSource: source, rules: DELIVERY_RULES,
+      data: { id: randomUUID(), ownerId, ordinal: 0, trialSource: source, rules: DELIVERY_RULES, versionB: opponentVersionId,
         seed: 11, flipped: false, status: "queued", createdAt },
       select: { id: true, status: true },
     });
     if (requestKey && sourceDigest) await tx.agentDeliveryTrial.create({
       data: { id: trial.id, ownerId, requestKey, sourceDigest, createdAt },
     });
-    return trial;
+    return { ...trial, opponentVersionId };
   });
 }
 
@@ -345,7 +377,7 @@ async function executeDeliveryMatch(job: DeliveryMatch, claimedAt: number) {
       return prisma.deliveryBotVersion.findUniqueOrThrow({ where: { id }, select: { sourceCode: true, language: true } });
     };
     const a = job.evaluationId ? await load(job.versionA) : parseDeliveryBotSource(job.trialSource);
-    const b = job.evaluationId ? await load(job.versionB) : null;
+    const b = job.evaluationId || job.versionB ? await load(job.versionB) : null;
     const result = await playDeliveryMatch(job.seed, job.flipped, [a, b], {
       map, versions: [job.versionA, job.versionB], queuedMs: Math.max(0, claimedAt - job.createdAt.getTime()),
     });
@@ -435,6 +467,7 @@ export async function readDeliveryMatch(id: string, viewerId?: string) {
     if (!result?.frames) return null;
   }
   return { status: match.status, result, reused,
+    trialOpponentName: match.evaluation ? null : await deliveryTrialOpponentName(match.versionB),
     names: match.evaluation ? [match.versionA, match.versionB].map(v =>
       (match.evaluation!.entries as ArenaEntry[]).find(e => e.versionId === v)?.name) : undefined };
 }

@@ -4,7 +4,7 @@ import { allowsGamePreviewOrigin } from "@/lib/grid-game-preview";
 import { getCurrentUser } from "@/lib/store";
 import {
   DeliveryError, deliveryEnabled, enqueueDeliveryTrial, registerDeliveryBot,
-  retryDeliveryEvaluation, startDeliveryEvaluation, withdrawDeliveryBot,
+  retryDeliveryEvaluation, setDeliveryTrialConsent, startDeliveryEvaluation, withdrawDeliveryBot,
 } from "@/lib/delivery-store";
 
 const BODY_LIMIT = 400 * 1024;
@@ -49,6 +49,10 @@ export async function POST(request: Request) {
     });
     switch (body.action) {
       case "trial": return reply(await enqueueDeliveryTrial(user.id, body), 202);
+      case "trial-consent":
+        if (!request.headers.get("origin"))
+          throw new DeliveryError("Cross-origin delivery requests are not allowed", 403);
+        return reply(await setDeliveryTrialConsent(user.id, body.enabled));
       case "register": return reply(await registerDeliveryBot(user.id, body.name, body), 201);
       case "withdraw":
         await withdrawDeliveryBot(user.id);

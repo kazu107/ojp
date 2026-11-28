@@ -6,7 +6,9 @@ import type { Translator } from "@/lib/i18n/shared";
 
 type LadderOverview = Awaited<ReturnType<typeof deliveryLadderOverview>>;
 
-export function DeliveryLadderPanel({ arena, t }: { arena: LadderOverview; t: Translator }) {
+export function DeliveryLadderPanel({ arena, t, opponentIds }: {
+  arena: LadderOverview; t: Translator; opponentIds: ReadonlySet<string>;
+}) {
   const page = (target: number) => "/games/delivery?rankPage=" + target;
   return <section className="panel stack">
     <h2 className="panel-title">{t("Continuous standings")}</h2>
@@ -19,11 +21,15 @@ export function DeliveryLadderPanel({ arena, t }: { arena: LadderOverview; t: Tr
     <p className="text-soft">{t("Rank score is the rating minus its uncertainty.")}</p>
     {arena.eligible < 2 ? <p role="status">{t("Waiting for at least two playable bots")}</p> : null}
     {arena.standings.length ? <div className="table-wrap"><table className="table">
-      <thead><tr><th>{t("Rank")}</th><th>{t("Bot")}</th><th>{t("Rank score")}</th><th>{t("Estimated rating")}</th><th>{t("Evaluated sets")}</th></tr></thead>
+      <thead><tr><th>{t("Rank")}</th><th>{t("Bot")}</th><th>{t("Rank score")}</th><th>{t("Estimated rating")}</th><th>{t("Evaluated sets")}</th>
+        {opponentIds.size > 0 ? <th>{t("Trial opponent")}</th> : null}</tr></thead>
       <tbody>{arena.standings.map(row => <tr key={row.userId}>
         <td>{row.rank}</td><td>{row.rankedName}
           {row.state === "pending" ? <small className="text-soft">{" \u00b7 "}{t("Previous version")}</small> : null}</td>
         <td>{row.rankedScore}</td><td>{row.rankedRating}{" \u00b1 "}{row.rankedDeviation}</td><td>{row.rankedSets}</td>
+        {opponentIds.size > 0 ? <td>{row.rankedVersionId && opponentIds.has(row.rankedVersionId) ?
+          <Link href={page(arena.page) + "&opponent=" + row.rankedVersionId + "#delivery-trial"}
+            className="button button-secondary">{t("Try against this player")}</Link> : null}</td> : null}
       </tr>)}</tbody>
     </table></div> : <p className="empty">{t("No bots have finished placement yet.")}</p>}
     {arena.pages > 1 ? <nav className="button-row" aria-label={t("Delivery standings")}>

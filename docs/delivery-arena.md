@@ -36,8 +36,13 @@ turn seat H W x y opponentX opponentY load scoreA scoreB N
 Output exactly one of `UP`, `DOWN`, `LEFT`, `RIGHT`, `WAIT`,
 `PICKUP id`, or `DELIVER id`, then a newline. Flush the output. Stop when the
 header is `END`. The editor includes a working Python/PyPy starter using BFS.
-The trial runs against the trusted standard courier on a fixed seed for
-comparison. The runner allows 2.5s for the first move, 250ms per later move,
+Trials use a fixed seed for comparison and default to the standard courier.
+In the continuous ladder, choose **Try against this player** to test your
+editor code against a published bot whose owner has opted in. Private trials
+do not update standings, ratings, or registered versions. Only the requester
+can see the result and replay, and the opponent's source is never shown.
+Permission is off by default. Disabling it does not interrupt accepted trials.
+The runner allows 2.5s for the first move, 250ms per later move,
 32s wall time and 128 MiB per bot, with process and output limits.
 
 ## Evaluation

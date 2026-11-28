@@ -110,6 +110,10 @@ model DeliveryLadderClock {
   ratedSequence   Int      @default(0)
 }
 
+model DeliveryTrialConsent {
+  userId String @id
+}
+
 model AgentAccessToken {
   id        String   @id
   ownerId   String

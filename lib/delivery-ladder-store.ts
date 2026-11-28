@@ -189,7 +189,7 @@ export async function deliveryLadderOverview(userId?: string, requestedPage = 1)
   const page = Math.min(Math.max(requestedPage, 1), pages), offset = (page - 1) * RANKED_PAGE;
   const standings = await prisma.deliveryLadderEntry.findMany({ where: rankedFilter,
     orderBy: [{ rankedScore: "desc" }, { userId: "asc" }], skip: offset, take: RANKED_PAGE,
-    select: { userId: true, rankedName: true, rankedRating: true, rankedDeviation: true, rankedScore: true, rankedSets: true, state: true } });
+    select: { userId: true, rankedName: true, rankedVersionId: true, rankedRating: true, rankedDeviation: true, rankedScore: true, rankedSets: true, state: true } });
   const firstScore = standings[0]?.rankedScore;
   let rank = offset > 0 && firstScore !== undefined
     ? 1 + await prisma.deliveryLadderEntry.count({ where: { ...rankedFilter, rankedScore: { gt: firstScore } } }) : 1;

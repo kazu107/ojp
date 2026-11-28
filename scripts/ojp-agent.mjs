@@ -85,9 +85,14 @@ function clientFromEnvironment() {
 
   return {
     get_game: () => request("/game"),
+    list_opponents: ({ after }) => request("/opponents" +
+      (after === undefined ? "" : "?after=" + assertUuid(after, "Opponent cursor"))),
     run_trial: async args => {
       const key = args.requestKey === undefined ? randomUUID() : assertUuid(args.requestKey, "Request key");
-      return { ...await request("/trials", sourceArgs(args), key), requestKey: key };
+      const opponent = args.opponentVersionId === undefined ? undefined : assertUuid(args.opponentVersionId, "Opponent version ID");
+      const trial = await request("/trials", { ...sourceArgs(args), ...(opponent ? { opponentVersionId: opponent } : {}) }, key);
+      if (opponent && trial.opponentVersionId !== opponent) throw new Error("OJP did not confirm the requested opponent");
+      return { ...trial, requestKey: key };
     },
     get_trial: args => request("/trials/" + assertUuid(args.trialId, "Trial ID")),
     prepare_registration: args => {
@@ -106,8 +111,13 @@ const trialId = { type: "string", format: "uuid", description: "ID returned by r
 const tools = [
   { name: "get_game", description: "Get Delivery Duel rules, protocol and starter code. Read-only.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "list_opponents", description: "List published bots whose owners allow private unranked trials. Pass the next cursor as after to continue.",
+    inputSchema: { type: "object", properties: { after: { type: "string", format: "uuid" } }, additionalProperties: false } },
   { name: "run_trial", description: "Queue a private unranked trial. If retrying the same request, reuse its requestKey.",
-    inputSchema: { type: "object", properties: { ...sourceSchema, requestKey: { type: "string", format: "uuid" } },
+    inputSchema: { type: "object", properties: {
+      ...sourceSchema, requestKey: { type: "string", format: "uuid" },
+      opponentVersionId: { type: "string", format: "uuid", description: "From list_opponents. Omit to use the standard bot." },
+    },
       required: ["language", "sourceCode"], additionalProperties: false } },
   { name: "get_trial", description: "Get your private trial status, results and replay. Wait before polling pending trials again.",
     inputSchema: { type: "object", properties: { trialId }, required: ["trialId"], additionalProperties: false } },
@@ -162,7 +172,9 @@ async function readSource(path) {
 
 const usage = `Usage: node scripts/ojp-agent.mjs <command>
   game
+  opponents [after]
   trial <language> <file> [request-key]
+  trial-against <opponent-version-id> <language> <file> [request-key]
   result <trial-id>
   draft <trial-id> <bot-name> <language> <file>
   mcp
@@ -175,8 +187,11 @@ async function main([command, ...args]) {
   if (command === "mcp" && !args.length) return startMcp(client);
   let result;
   if (command === "game" && !args.length) result = await client.get_game();
+  else if (command === "opponents" && args.length <= 1) result = await client.list_opponents({ after: args[0] });
   else if (command === "trial" && (args.length === 2 || args.length === 3))
     result = await client.run_trial({ language: args[0], sourceCode: await readSource(args[1]), requestKey: args[2] });
+  else if (command === "trial-against" && (args.length === 3 || args.length === 4))
+    result = await client.run_trial({ opponentVersionId: args[0], language: args[1], sourceCode: await readSource(args[2]), requestKey: args[3] });
   else if (command === "result" && args.length === 1) result = await client.get_trial({ trialId: args[0] });
   else if (command === "draft" && args.length === 4)
     result = await client.prepare_registration({ trialId: args[0], name: args[1], language: args[2], sourceCode: await readSource(args[3]) });

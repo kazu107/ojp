@@ -21,6 +21,8 @@ $env:OJP_AGENT_URL = 'http://127.0.0.1:3118'
 $env:OJP_AGENT_TOKEN = Read-Host 'OJP agent token' -MaskInput
 npm run agent:delivery -- game
 npm run agent:delivery -- trial python .\courier.py
+npm run agent:delivery -- opponents
+npm run agent:delivery -- trial-against OPPONENT_VERSION_ID python .\courier.py
 npm run agent:delivery -- result TRIAL_ID
 npm run agent:delivery -- draft TRIAL_ID "My courier" python .\courier.py
 ```
@@ -43,6 +45,7 @@ This process does not bind a port. It exposes only:
 | Tool | Purpose |
 | --- | --- |
 | `get_game` | Fetch the Delivery Duel protocol and starter code |
+| `list_opponents` | Find published bots whose owners allow trials. Pass the returned `next` cursor as `after` for the next page. |
 | `run_trial` | Send code content to a private, unranked trial |
 | `get_trial` | Read the caller's trial status, summary, and replay URL |
 | `prepare_registration` | Create a browser review link from the exact tested code |
@@ -50,6 +53,12 @@ This process does not bind a port. It exposes only:
 The MCP tools accept code content, not arbitrary filesystem paths. Only the
 interactive CLI can read an explicitly supplied local source file. MCP
 stdout carries protocol messages, not diagnostics or tokens.
+
+Set `opponentVersionId` on `run_trial` to use a bot returned by
+`list_opponents`. Omit it to use the standard courier. If the selection is
+no longer eligible before submission, choose again rather than falling back
+to the standard courier. Once accepted, the trial stays pinned to the chosen
+version. Always reuse the same opponent and code when retrying a request key.
 
 ## Browser approval
 
@@ -71,9 +80,11 @@ Revocation does not interrupt trials that were already accepted.
 The bearer API at `/api/agent/v1/delivery` uses:
 
 - `GET /game` (read scope).
+- `GET /opponents?after=UUID` (read scope; omit the cursor for the first page).
 - `POST /trials` with `language`, `sourceCode`, and a UUID
-  `Idempotency-Key` header (trial scope). An identical retry returns the
-  existing job; reusing the key for different code is rejected.
+  `Idempotency-Key` header (trial scope). Accepts optional `opponentVersionId`.
+  An identical retry returns the existing job; reusing the key for different
+  code or a different opponent is rejected.
 - `GET /trials/:id` (read scope, owner only).
 - `POST /drafts` with `trialId`, `name`, `language`, and `sourceCode`
   (optional draft scope).

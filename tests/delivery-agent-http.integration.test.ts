@@ -40,7 +40,7 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
       sub: login, oauthProvider: "github", oauthAccountId: login, oauthLogin: login, oauthName: login,
     } })}; ojp_locale=en`;
   };
-  const [alice, bob, admin] = await Promise.all(["alice", "bob", "admin"].map(cookie));
+  const [alice, bob, charlie, admin] = await Promise.all(["alice", "bob", "charlie", "admin"].map(cookie));
   let worker: ReturnType<typeof spawn> | undefined;
   let mcp: Client | undefined;
   let log = "";
@@ -73,7 +73,8 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
 
   try {
     const { user } = await json("/api/me", 200, { cookie: alice });
-    await json("/api/me", 200, { cookie: bob });
+    const { user: opponentUser } = await json("/api/me", 200, { cookie: bob });
+    const { user: browserUser } = await json("/api/me", 200, { cookie: charlie });
     await request(browser + "/tokens", 403, { cookie: alice, origin: "https://other.invalid", body: { label: "Test", allowDrafts: true } });
     const basic = await issue(alice, false), capable = await issue(alice, true), other = await issue(bob, false);
     assert.match(capable.secret, /^ojp_agent_v1_[A-Za-z0-9_-]{43}$/);
@@ -88,6 +89,28 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
     await request(browser + "/tokens", 401, { token: capable.secret, body: { label: "Test", allowDrafts: true } });
     await request(agent + "/drafts", 403, { token: basic.secret, body: { name: "Test", trialId: randomUUID(), ...bots.greedy } });
     await request("/api/games/delivery", 401, { token: capable.secret, body: { action: "register", name: "Forbidden", ...bots.greedy } });
+    const gamePath = "/api/games/delivery", opponentPath = agent + "/opponents";
+    const registered = await json(gamePath, 201, {
+      cookie: bob, body: { action: "register", name: "Published quiet courier", ...bots.wait },
+    });
+    const opponentVersionId = String(registered.id);
+    await db.deliveryLadderEntry.update({ where: { userId: opponentUser.id },
+      data: { state: "rated", rankedVersionId: opponentVersionId, rankedName: registered.name } });
+    const targetedSource = { ...bots.greedy, opponentVersionId };
+    await request(opponentPath, 401, { cookie: alice });
+    await request(opponentPath + "?after=garbage", 400, { token: basic.secret });
+    assert.ok(!(await json(opponentPath, 200, { token: basic.secret })).opponents.some(
+      (item: { opponentVersionId: string }) => item.opponentVersionId === opponentVersionId));
+    await request(agent + "/trials", 404, { token: capable.secret, key: randomUUID(), body: targetedSource });
+    await request(gamePath, 403, { cookie: bob, origin: "https://other.invalid",
+      body: { action: "trial-consent", enabled: true } });
+    await request(gamePath, 401, { token: other.secret, body: { action: "trial-consent", enabled: true } });
+    assert.deepEqual(await json(gamePath, 200, { cookie: bob, body: { action: "trial-consent", enabled: true } }), { enabled: true });
+    await request(agent + "/trials", 404, { token: other.secret, key: randomUUID(), body: targetedSource });
+    const standings = await (await request("/games/delivery?opponent=" + opponentVersionId, 200, { cookie: alice })).text();
+    assert.match(standings, /Try against this player/);
+    assert.match(standings, /Published quiet courier/);
+    assert.ok(!standings.includes(bots.wait.sourceCode));
 
     const cli = await exec(process.execPath, ["scripts/ojp-agent.mjs", "game"], {
       env: { ...process.env, ...connect(capable.secret) }, timeout: 15000,
@@ -99,16 +122,34 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
     mcp = new Client({ name: "ojp-agent-test", version: "1.0.0" });
     await mcp.connect(transport);
     assert.deepEqual((await mcp.listTools()).tools.map(tool => tool.name).sort(),
-      ["get_game", "get_trial", "prepare_registration", "run_trial"]);
-    const key = randomUUID(), toolTrial = toolData(await mcp.callTool({ name: "run_trial", arguments: { ...bots.greedy, requestKey: key } }));
+      ["get_game", "get_trial", "list_opponents", "prepare_registration", "run_trial"]);
+    const directory = toolData(await mcp.callTool({ name: "list_opponents", arguments: {} }));
+    const listed = (directory.opponents as Record<string, unknown>[]).find(item => item.opponentVersionId === opponentVersionId);
+    assert.deepEqual(listed, { opponentVersionId, botName: registered.name, username: opponentUser.username });
+    const key = randomUUID(), toolTrial = toolData(await mcp.callTool({ name: "run_trial", arguments: { ...targetedSource, requestKey: key } }));
     const trialId = String(toolTrial.id);
     assert.equal(toolTrial.status, "queued");
-    assert.equal((await json(agent + "/trials", 202, { token: basic.secret, key, body: bots.greedy })).id, trialId);
-    await request(agent + "/trials", 409, { token: capable.secret, key, body: { ...bots.greedy, sourceCode: "print('different')" } });
+    assert.equal(toolTrial.opponentVersionId, opponentVersionId);
+    const browserTrial = await json(gamePath, 202, { cookie: charlie, body: { action: "trial", ...targetedSource } });
+    assert.equal(browserTrial.opponentVersionId, opponentVersionId);
+    await request(agent + "/trials", 409, { token: capable.secret, key, body: bots.greedy });
+    await request(agent + "/trials", 409, { token: capable.secret, key, body: { ...targetedSource, sourceCode: "print('different')" } });
     await request(agent + "/trials", 409, { token: capable.secret, key: randomUUID(), body: bots.greedy });
     await request(agent + "/trials/" + trialId, 404, { token: other.secret });
     await request("/games/delivery/matches/" + trialId, 404, { cookie: bob });
     await request(agent + "/drafts", 409, { token: capable.secret, body: { trialId, name: "Too early", ...bots.greedy } });
+
+    const replacement = await json(gamePath, 201, {
+      cookie: bob, body: { action: "register", name: "New courier", ...bots.vertical },
+    });
+    assert.notEqual(replacement.id, opponentVersionId);
+    // Still the old published version during placement; the new version cannot be selected.
+    await request(agent + "/trials", 404, { token: capable.secret, key: randomUUID(), body: {
+      ...bots.greedy, opponentVersionId: replacement.id,
+    } });
+    await json(gamePath, 200, { cookie: bob, body: { action: "trial-consent", enabled: false } });
+    await request(agent + "/trials", 404, { token: capable.secret, key: randomUUID(), body: targetedSource });
+    assert.equal((await json(agent + "/trials", 202, { token: basic.secret, key, body: targetedSource })).id, trialId);
 
     worker = spawn(process.execPath, ["--import", "tsx", "scripts/judge-worker.ts"], {
       env: { ...process.env, JUDGE_PROCESS_MODE: "worker", DELIVERY_LIVE_ENABLED: "0", DYNO: "delivery-agent-test" },
@@ -124,8 +165,28 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
     }
     assert.equal(result?.status, "completed");
     assert.equal((result?.result as { turns?: number })?.turns, 100);
+    assert.deepEqual(result?.opponent, { opponentVersionId, botName: registered.name });
     assert.ok(!JSON.stringify(result).includes("from collections import deque"));
-    assert.equal(await db.deliveryMatch.count({ where: { id: trialId, ownerId: user.id, attempts: 1 } }), 1);
+    const replay = await db.deliveryMatch.findFirstOrThrow({ where: { id: trialId,
+      ownerId: user.id, attempts: 1, evaluationId: null, versionB: opponentVersionId } });
+    const frames = (replay.result as unknown as { frames: { actions: string[] }[] }).frames;
+    assert.ok(frames.slice(1).every(frame => frame.actions[1] === "WAIT"));
+    const privatePage = "/games/delivery/matches/" + trialId;
+    await request(privatePage, 404);
+    await request(privatePage, 404, { cookie: bob });
+    const ownerReplay = await (await request(privatePage, 200, { cookie: alice })).text();
+    assert.match(ownerReplay, /Private trial against Published quiet courier/);
+    assert.ok(!ownerReplay.includes(bots.wait.sourceCode));
+    for (const deadline = Date.now() + 15000; Date.now() < deadline; await pause(250)) {
+      if (await db.deliveryMatch.count({ where: { id: browserTrial.id, ownerId: browserUser.id,
+        status: "completed", evaluationId: null, versionB: opponentVersionId } })) break;
+    }
+    assert.equal(await db.deliveryMatch.count({ where: { id: browserTrial.id, ownerId: browserUser.id,
+      status: "completed", evaluationId: null, versionB: opponentVersionId } }), 1);
+    const opponentRating = await db.deliveryLadderEntry.findUniqueOrThrow({ where: { userId: opponentUser.id } });
+    assert.equal(opponentRating.activeVersionId, replacement.id);
+    assert.equal(opponentRating.rankedVersionId, opponentVersionId);
+    assert.equal(opponentRating.sets, 0);
     await request(agent + "/drafts", 409, { token: capable.secret,
       body: { ...bots.greedy, sourceCode: "print('untested')", trialId, name: "Different" } });
 
@@ -162,6 +223,19 @@ test("agent connection, private isolated trial, scoped tokens and atomic browser
     await request(browser + "/tokens/" + capable.token.id + "/revoke", 200, { cookie: alice, body: {} });
     await request(agent + "/game", 401, { token: capable.secret });
     await request(confirm(pending.id), 410, { cookie: alice, body: { sourceDigest: pending.sourceDigest } });
+    await json(gamePath, 200, { cookie: bob, body: { action: "trial-consent", enabled: true } });
+    await db.deliveryLadderEntry.update({ where: { userId: opponentUser.id },
+      data: { state: "rated", rankedVersionId: replacement.id, rankedName: replacement.name } });
+    await request(agent + "/trials", 404, { token: basic.secret, key: randomUUID(), body: targetedSource });
+    assert.ok((await json(opponentPath, 200, { token: basic.secret })).opponents.some(
+      (item: { opponentVersionId: string }) => item.opponentVersionId === replacement.id));
+    await request("/api/admin/users/" + opponentUser.id + "/freeze", 200, {
+      cookie: admin, body: { reason: "Opponent status test" },
+    });
+    await request(agent + "/trials", 404, { token: basic.secret, key: randomUUID(),
+      body: { ...bots.greedy, opponentVersionId: replacement.id } });
+    assert.ok(!(await json(opponentPath, 200, { token: basic.secret })).opponents.some(
+      (item: { opponentVersionId: string }) => item.opponentVersionId === replacement.id));
     await db.agentAccessToken.update({ where: { id: other.token.id }, data: { expiresAt: new Date(0) } });
     await request(agent + "/game", 401, { token: other.secret });
     await request("/api/admin/users/" + user.id + "/freeze", 200, { cookie: admin, body: { reason: "Agent token status test" } });

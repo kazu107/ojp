@@ -1,24 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { DeliveryAdmin, DeliveryBotEditor, DeliveryRefresh } from "@/components/delivery-controls";
+import { DeliveryAdmin, DeliveryBotEditor, DeliveryRefresh, DeliveryTrialConsent } from "@/components/delivery-controls";
 import { DeliveryLadderPanel } from "@/components/delivery-ladder-panel";
 import { getI18n } from "@/lib/i18n/server";
 import { getOptionalCurrentUser } from "@/lib/store";
-import { DELIVERY_REPLAY_PAGE_SIZE, deliveryEnabled, deliveryOverview } from "@/lib/delivery-store";
+import { DELIVERY_REPLAY_PAGE_SIZE, deliveryEnabled, deliveryOverview, deliveryTrialConsentEnabled } from "@/lib/delivery-store";
 import { deliveryMapForRules, deliveryMapLabels } from "@/lib/delivery-game";
 import { deliveryLadderEnabled, DELIVERY_PLACEMENT_SETS } from "@/lib/delivery-ladder";
 import { deliveryLadderOverview } from "@/lib/delivery-ladder-store";
 import { deliveryAgentEnabled } from "@/lib/delivery-agent-store";
+import { deliveryTrialOpponentsForVersions, isDeliveryVersionId } from "@/lib/delivery-opponents";
 
 export const dynamic = "force-dynamic";
 export default async function DeliveryPage({ searchParams }: {
-  searchParams: Promise<{ evaluation?: string; view?: string; replays?: string; rankPage?: string }>;
+  searchParams: Promise<{ evaluation?: string; view?: string; replays?: string; rankPage?: string; opponent?: string }>;
 }) {
   if (!deliveryEnabled()) notFound();
   const { locale, t } = await getI18n();
   const user = await getOptionalCurrentUser();
   const eligible = user?.status === "active" ? user : null;
-  const { evaluation: selected, view, replays, rankPage } = await searchParams;
+  const { evaluation: selected, view, replays, rankPage, opponent } = await searchParams;
   const continuous = deliveryLadderEnabled();
   const archive = view === "official" || Boolean(selected);
   const rawRankPage = Number(rankPage);
@@ -27,6 +28,12 @@ export default async function DeliveryPage({ searchParams }: {
   const rawPage = Number(replays);
   const page = Number.isSafeInteger(rawPage) ? Math.max(1, Math.min(rawPage, 250)) : 1;
   const arena = ladder ? null : await deliveryOverview(eligible?.id, selected, archive ? "official" : "live", page);
+  const versions = ladder?.standings.flatMap(row => row.rankedVersionId ? [row.rankedVersionId] : []) ?? [];
+  const [opponents, trialConsent] = eligible && continuous ? await Promise.all([
+    deliveryTrialOpponentsForVersions(eligible.id, [...versions, ...(isDeliveryVersionId(opponent) ? [opponent] : [])]),
+    deliveryTrialConsentEnabled(eligible.id),
+  ]) : [[], false] as const;
+  const opponentIds = new Set(opponents.map(row => row.opponentVersionId));
   const replayCount = arena?.evaluation?._count.matches ?? 0;
   const replayPages = Math.ceil(replayCount / DELIVERY_REPLAY_PAGE_SIZE);
   const replayLink = (target: number) => {
@@ -71,7 +78,7 @@ export default async function DeliveryPage({ searchParams }: {
 UP | DOWN | LEFT | RIGHT | WAIT | PICKUP id | DELIVER id`}</pre>
       <p>{t("Seat and owner are 0 (A) or 1 (B); an unclaimed order has owner -1. Legal actions that cannot be applied become WAIT.")}</p>
     </details>
-    {ladder ? <DeliveryLadderPanel arena={ladder} t={t} /> : null}
+    {ladder ? <DeliveryLadderPanel arena={ladder} t={t} opponentIds={opponentIds} /> : null}
     {arena ? <section className="panel stack">
       <h2 className="panel-title">{t("Delivery standings")}</h2>
       {arena.liveAvailable || continuous ? <nav className="button-row" aria-label={t("Delivery standings")}>
@@ -128,7 +135,10 @@ UP | DOWN | LEFT | RIGHT | WAIT | PICKUP id | DELIVER id`}</pre>
         {ladder?.me?.state === "pending" ? <p role="status">
           {t("Placement: {done}/{total} sets", { done: ladder.me.sets, total: DELIVERY_PLACEMENT_SETS })}
         </p> : ladder?.me?.state === "invalid" ? <p role="status">{t("This bot did not complete placement. Submit a corrected version.")}</p> : null}
-        <DeliveryBotEditor bot={bot} trialPending={waiting} />
+        <DeliveryBotEditor bot={bot} trialPending={waiting} opponents={opponents}
+          selectedOpponent={opponent && opponentIds.has(opponent) ? opponent : undefined}
+          invalidOpponent={Boolean(opponent && !opponentIds.has(opponent))} />
+        {continuous ? <DeliveryTrialConsent enabled={trialConsent} /> : null}
         {trials.length ? <>
           <h3>{t("Private trial history")}</h3>
           <ul>{trials.map(trial => <li key={trial.id}>

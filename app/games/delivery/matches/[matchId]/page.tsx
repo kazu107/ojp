@@ -17,12 +17,13 @@ export default async function DeliveryMatchPage({ params }: { params: Promise<{ 
   if (!match) notFound();
   const { t } = await getI18n();
   const r = match.result;
-  const names = match.names ?? [t("Your delivery bot"), t("Standard delivery bot")];
+  const names = match.names ?? [t("Your delivery bot"), match.trialOpponentName ?? t("Standard delivery bot")];
   const done = r?.frames.at(-1);
   const events = r?.frames.flatMap(frame => (frame.events ?? []).map(event => ({ event, turn: frame.turn }))) ?? [];
   return <div className="page stack">
     <section className="page-head">
       <h1 className="page-title">{t("Delivery match")}</h1>
+      {match.trialOpponentName ? <p>{t("Private trial against {name}", { name: match.trialOpponentName })}</p> : null}
       <Link className="button button-secondary" href="/games/delivery">{t("Delivery Duel")}</Link>
     </section>
     {r && done ? <>

@@ -72,6 +72,7 @@ jobs:
       - run: npm run db:push && npm run db:delivery && npm run db:delivery
       - run: npm run db:delivery:ladder && npm run db:delivery:ladder
       - run: npm run db:delivery:agent && npm run db:delivery:agent
+      - run: npm run db:delivery:trial-consent && npm run db:delivery:trial-consent
       - run: npm run test:delivery:integration
       - run: npm run build
         env:

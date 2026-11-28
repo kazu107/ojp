@@ -3762,6 +3762,20 @@ export async function isActiveAgentOwner(userId: string): Promise<boolean> {
   return row?.active === true;
 }
 
+export async function activeDeliveryPlayerHandles(userIds: string[], db: Prisma.TransactionClient = prisma) {
+  if (!userIds.length) return new Map<string, string>();
+  if (!STORE_DB_SYNC_ENABLED) return new Map(store.users
+    .filter(user => user.status === "active" && userIds.includes(user.id))
+    .map(user => [user.id, user.username]));
+  const rows = await db.$queryRaw<{ id: string; username: string }[]>`
+    SELECT u.record->>'id' AS id, u.record->>'username' AS username
+    FROM "AppState" a, jsonb_array_elements(a.snapshot->'users') AS u(record)
+    WHERE a.id=${STORE_STATE_ID} AND u.record->>'status'='active'
+      AND u.record->>'id' IN (${Prisma.join(userIds)})
+  `;
+  return new Map(rows.map(user => [user.id, user.username]));
+}
+
 export function canCreateProblemByRole(role: UserRole): boolean {
   return role === "admin" || role === "problem_author";
 }

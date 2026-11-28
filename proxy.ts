@@ -46,7 +46,7 @@ export default auth((request) => {
   const { pathname, search } = request.nextUrl;
   // Only these routes run their own scoped bearer-token authentication.
   const isAgentRoute =
-    (request.method === "GET" && /^\/api\/agent\/v1\/delivery\/(game|trials\/[^/]+)$/.test(pathname)) ||
+    (request.method === "GET" && /^\/api\/agent\/v1\/delivery\/(game|opponents|trials\/[^/]+)$/.test(pathname)) ||
     (request.method === "POST" && /^\/api\/agent\/v1\/delivery\/(trials|drafts)$/.test(pathname));
   const isPublicPath = pathname.startsWith("/api/auth") || matchesAny(pathname, PUBLIC_PAGE_PATTERNS);
   const isPublicApiGet =
