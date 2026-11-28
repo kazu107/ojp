@@ -3751,10 +3751,10 @@ export function findUser(userId: string): User | undefined {
   return store.users.find((user) => user.id === userId);
 }
 
-export async function isActiveAgentOwner(userId: string): Promise<boolean> {
+export async function isActiveAgentOwner(userId: string, db: Prisma.TransactionClient = prisma): Promise<boolean> {
   if (!STORE_DB_SYNC_ENABLED) return findUser(userId)?.status === "active";
   // Read only the account status from the authoritative snapshot on each token use.
-  const [row] = await prisma.$queryRaw<{ active: boolean }[]>`
+  const [row] = await db.$queryRaw<{ active: boolean }[]>`
     SELECT EXISTS(
       SELECT 1 FROM "AppState" a, jsonb_array_elements(a.snapshot->'users') AS u(record)
       WHERE a.id=${STORE_STATE_ID} AND u.record->>'id'=${userId} AND u.record->>'status'='active'

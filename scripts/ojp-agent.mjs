@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 const BYTES = 65536;
 const API = "/api/agent/v1/delivery";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const DIGEST = /^[a-f0-9]{64}$/;
 const DECODER = () => new TextDecoder("utf-8", { fatal: true });
 
 function assertUuid(value, label) {
@@ -100,6 +101,12 @@ function clientFromEnvironment() {
       if (typeof args.name !== "string" || !args.name.trim() || args.name.length > 40) throw new Error("A bot name up to 40 characters is required");
       return request("/drafts", { ...sourceArgs(args), name: args.name, trialId });
     },
+    submit_registration: args => {
+      const draftId = assertUuid(args.draftId, "Draft ID");
+      if (typeof args.sourceDigest !== "string" || !DIGEST.test(args.sourceDigest))
+        throw new Error("Source digest must be the SHA-256 returned by prepare_registration");
+      return request("/drafts/" + draftId + "/submit", { sourceDigest: args.sourceDigest });
+    },
   };
 }
 
@@ -124,6 +131,13 @@ const tools = [
   { name: "prepare_registration", description: "Create a reviewable draft with exactly the tested code. Does not register the bot or change the ranking.",
     inputSchema: { type: "object", properties: { ...sourceSchema, trialId, name: { type: "string", maxLength: 40 } },
       required: ["trialId", "name", "language", "sourceCode"], additionalProperties: false } },
+  { name: "submit_registration",
+    description: "Register or replace your ranked Delivery Duel bot. Requires explicit submit permission and a draft made by the same token. Call only when the user asks to submit, not during practice.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    inputSchema: { type: "object", properties: {
+      draftId: { type: "string", format: "uuid" },
+      sourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Exact sourceDigest returned by prepare_registration" },
+    }, required: ["draftId", "sourceDigest"], additionalProperties: false } },
 ];
 
 function errorInfo(error) {
@@ -177,6 +191,7 @@ const usage = `Usage: node scripts/ojp-agent.mjs <command>
   trial-against <opponent-version-id> <language> <file> [request-key]
   result <trial-id>
   draft <trial-id> <bot-name> <language> <file>
+  submit <draft-id> <source-digest>
   mcp
 
 Set OJP_AGENT_TOKEN in the environment. OJP_AGENT_URL defaults to https://ojp.kazu107.xyz.`;
@@ -195,6 +210,8 @@ async function main([command, ...args]) {
   else if (command === "result" && args.length === 1) result = await client.get_trial({ trialId: args[0] });
   else if (command === "draft" && args.length === 4)
     result = await client.prepare_registration({ trialId: args[0], name: args[1], language: args[2], sourceCode: await readSource(args[3]) });
+  else if (command === "submit" && args.length === 2)
+    result = await client.submit_registration({ draftId: args[0], sourceDigest: args[1] });
   else throw new Error(usage);
   console.log(JSON.stringify(result, null, 2));
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useI18n } from "@/components/i18n-provider";
 
 type TokenView = { id: string; label: string; scopes: string[]; expiresLabel: string; state: "active" | "expired" | "revoked" };
+type TokenMode = "trial" | "draft" | "submit";
 
 async function post(path: string, body: object) {
   const response = await fetch(path, {
@@ -18,7 +19,7 @@ async function post(path: string, body: object) {
 export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
   const { t } = useI18n(), router = useRouter();
   const [label, setLabel] = useState("");
-  const [allowDrafts, setAllowDrafts] = useState(false);
+  const [mode, setMode] = useState<TokenMode>("trial");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -30,9 +31,10 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
     setError("");
     setNotice("");
     try {
-      const result = await post("/api/agent-access/tokens", { label, allowDrafts });
+      const result = await post("/api/agent-access/tokens", { label, allowDrafts: mode !== "trial", allowSubmit: mode === "submit" });
       setSecret(result.secret);
       setLabel("");
+      setMode("trial");
       router.refresh();
     } catch (e) { setError(t(e instanceof Error ? e.message : "Agent integration request failed")); }
     finally { setBusy(false); }
@@ -61,9 +63,19 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
       <label className="field">{t("Token label")}
         <input value={label} onChange={event => setLabel(event.target.value)} maxLength={40} required autoComplete="off" />
       </label>
-      <label><input type="checkbox" checked={allowDrafts} onChange={event => setAllowDrafts(event.target.checked)} />
-        {" "}{t("Allow preparing registration drafts")}
-      </label>
+      <fieldset className="stack">
+        <legend>{t("Permissions")}</legend>
+        <label><input type="radio" name="permission" value="trial" checked={mode === "trial"} onChange={() => setMode("trial")} />
+          {" "}{t("Trial only")}</label>
+        <label><input type="radio" name="permission" value="draft" checked={mode === "draft"} onChange={() => setMode("draft")} />
+          {" "}{t("Allow preparing registration drafts")}</label>
+        <label><input type="radio" name="permission" value="submit" checked={mode === "submit"} onChange={() => setMode("submit")}
+          aria-describedby={mode === "submit" ? "agent-submit-warning" : undefined} />
+          {" "}{t("Allow ranked bot submission from MCP")}</label>
+        {mode === "submit" ? <p id="agent-submit-warning" className="text-soft">
+          {t("An agent with this token can replace your registered bot and start ranked evaluation without browser approval.")}
+        </p> : null}
+      </fieldset>
       <div className="button-row">
         <button className="button button-primary" type="submit" disabled={busy || !label.trim()}>{t("Create agent token")}</button>
       </div>
@@ -81,7 +93,8 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
       <thead><tr><th>{t("Token label")}</th><th>{t("Permissions")}</th><th>{t("Token expiration")}</th><th>{t("Status")}</th><th>{t("Actions")}</th></tr></thead>
       <tbody>{tokens.map(token => <tr key={token.id}>
         <td>{token.label}</td>
-        <td>{token.scopes.includes("delivery:prepare") ? t("Trial and registration drafts") : t("Trial only")}</td>
+        <td>{token.scopes.includes("delivery:submit") ? t("Trial, drafts and ranked submission") :
+          token.scopes.includes("delivery:prepare") ? t("Trial and registration drafts") : t("Trial only")}</td>
         <td>{token.expiresLabel}</td>
         <td>{token.state === "revoked" ? t("Revoked") : token.state === "expired" ? t("Expired") : t("Active")}</td>
         <td>{token.state === "active" ? <button className="button button-secondary" type="button" disabled={busy}

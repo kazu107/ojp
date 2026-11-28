@@ -17,7 +17,7 @@ export const deliveryAgentEnabled = () => deliveryEnabled() && process.env.DELIV
 export function assertDeliveryAgentEnabled() {
   if (!deliveryAgentEnabled()) throw new DeliveryError("Agent integration is disabled", 404);
 }
-export type AgentScope = "delivery:read" | "delivery:trial" | "delivery:prepare";
+export type AgentScope = "delivery:read" | "delivery:trial" | "delivery:prepare" | "delivery:submit";
 const BASIC_SCOPES: AgentScope[] = ["delivery:read", "delivery:trial"];
 const tokenFields = { id: true, label: true, scopes: true, createdAt: true, expiresAt: true, revokedAt: true } as const;
 
@@ -29,15 +29,19 @@ function tokenDigest(secret: string) {
   return createHash("sha256").update(secret).digest("hex");
 }
 
-async function requireActiveOwner(ownerId: string) {
-  if (!await isActiveAgentOwner(ownerId)) throw new DeliveryError("User account is not active", 403);
+async function requireActiveOwner(ownerId: string, db?: Prisma.TransactionClient) {
+  if (!await isActiveAgentOwner(ownerId, db)) throw new DeliveryError("User account is not active", 403);
 }
 
-export async function createAgentAccessToken(ownerId: string, label: unknown, allowDrafts: unknown) {
+export async function createAgentAccessToken(ownerId: string, label: unknown, allowDrafts: unknown, allowSubmit: unknown = false) {
   assertDeliveryAgentEnabled();
   if (typeof label !== "string" || !label.trim() || label.length > 40 || !isWellFormedText(label) ||
       Array.from(label).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
-      typeof allowDrafts !== "boolean") throw new DeliveryError("Invalid agent token settings");
+      typeof allowDrafts !== "boolean" || typeof allowSubmit !== "boolean")
+    throw new DeliveryError("Invalid agent token settings");
+  const scopes: AgentScope[] = [...BASIC_SCOPES];
+  if (allowDrafts || allowSubmit) scopes.push("delivery:prepare");
+  if (allowSubmit) scopes.push("delivery:submit");
   await requireActiveOwner(ownerId);
   return withDeliveryLock(async tx => {
     const now = new Date();
@@ -47,7 +51,7 @@ export async function createAgentAccessToken(ownerId: string, label: unknown, al
       throw new DeliveryError("Too many agent tokens created recently", 429);
     const secret = TOKEN_PREFIX + randomBytes(32).toString("base64url");
     const token = await tx.agentAccessToken.create({ data: { id: randomUUID(), ownerId, label: label.trim(),
-      digest: tokenDigest(secret), scopes: allowDrafts ? [...BASIC_SCOPES, "delivery:prepare"] : BASIC_SCOPES,
+      digest: tokenDigest(secret), scopes,
       createdAt: now, expiresAt: new Date(now.getTime() + TOKEN_TTL_MS) }, select: tokenFields });
     return { secret, token };
   });
@@ -167,15 +171,26 @@ export async function listAgentDrafts(ownerId: string) {
 }
 
 export async function approveAgentDeliveryDraft(ownerId: string, id: string, digest: unknown) {
+  return applyAgentDeliveryDraft(ownerId, id, digest);
+}
+
+export async function submitAgentDeliveryDraft(principal: AgentPrincipal, id: string, digest: unknown) {
+  return applyAgentDeliveryDraft(principal.ownerId, id, digest, principal.id);
+}
+
+async function applyAgentDeliveryDraft(ownerId: string, id: string, digest: unknown, submittingTokenId?: string) {
   assertDeliveryAgentEnabled();
-  await requireActiveOwner(ownerId);
   return withDeliveryLock(async tx => {
-    const draft = await tx.agentDeliveryDraft.findFirst({ where: { id, ownerId } });
+    await requireActiveOwner(ownerId, tx);
+    if (submittingTokenId) await checkTokenLocked(tx, submittingTokenId, ownerId, "delivery:submit");
+    const draft = await tx.agentDeliveryDraft.findFirst({
+      where: { id, ownerId, ...(submittingTokenId ? { tokenId: submittingTokenId } : {}) },
+    });
     if (!draft) throw new DeliveryError("Agent draft not found", 404);
     if (digest !== draft.sourceDigest) throw new DeliveryError("The reviewed code digest does not match", 409);
     if (draft.appliedVersionId) return { versionId: draft.appliedVersionId };
     if (!draft.sourceCode || draft.expiresAt <= new Date()) throw new DeliveryError("Agent draft is no longer available", 410);
-    await checkTokenLocked(tx, draft.tokenId, ownerId, "delivery:prepare");
+    if (!submittingTokenId) await checkTokenLocked(tx, draft.tokenId, ownerId, "delivery:prepare");
     const current = await tx.deliveryBotVersion.findFirst({ where: { userId: ownerId, validUntil: null }, select: { id: true } });
     if ((current?.id ?? null) !== draft.baselineVersionId) throw new DeliveryError("The registered bot changed after this draft was prepared", 409);
     const source = parseDeliveryBotSource(draft);

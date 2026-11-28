@@ -5,6 +5,6 @@ export async function POST(request: Request) {
   return agentHandler(async () => {
     const owner = await requireAgentBrowserOwner(request);
     const body = await readAgentJson(request);
-    return agentJson(await createAgentAccessToken(owner, body.label, body.allowDrafts), 201);
+    return agentJson(await createAgentAccessToken(owner, body.label, body.allowDrafts, body.allowSubmit), 201);
   }, false);
 }

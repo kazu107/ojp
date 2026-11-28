@@ -7,7 +7,7 @@ import { deliveryLadderEnabled } from "@/lib/delivery-ladder";
 
 export async function GET(request: Request) {
   return agentHandler(async () => {
-    await requireDeliveryAgent(request, "delivery:read");
+    const principal = await requireDeliveryAgent(request, "delivery:read");
     return agentJson({
       id: "delivery", title: "Delivery Duel", width: 15, height: 15, turns: DELIVERY_TURNS, capacity: DELIVERY_CAPACITY,
       languages: SUBMISSION_LANGUAGES, starter: { language: "python", sourceCode: DELIVERY_PYTHON_TEMPLATE },
@@ -21,6 +21,8 @@ export async function GET(request: Request) {
       },
       trial: { seed: 11, opponent: "standard delivery bot", ranked: false, minimumIntervalSeconds: 30,
         ...(deliveryLadderEnabled() ? { opponentsPath: "/api/agent/v1/delivery/opponents" } : {}) },
+      registration: { canPrepareDraft: principal.scopes.includes("delivery:prepare"),
+        canSubmit: principal.scopes.includes("delivery:submit"), requiresCompletedTrial: true },
     });
   });
 }
