@@ -36,7 +36,10 @@ turn seat H W x y opponentX opponentY load scoreA scoreB N
 Output exactly one of `UP`, `DOWN`, `LEFT`, `RIGHT`, `WAIT`,
 `PICKUP id`, or `DELIVER id`, then a newline. Flush the output. Stop when the
 header is `END`. The editor includes a working Python/PyPy starter using BFS.
-Trials use a fixed seed for comparison and default to the standard courier.
+Trials default to the classic map, seed 11, original starting positions and
+the standard courier. The trial form lets you choose any of the four maps,
+enter a seed from 0 to 2147483647 (or generate one), and swap starts and
+initial pickup priority. The replay records these conditions.
 In the continuous ladder, choose **Try against this player** to test your
 editor code against a published bot whose owner has opted in. Private trials
 do not update standings, ratings, or registered versions. Only the requester

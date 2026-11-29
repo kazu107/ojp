@@ -125,12 +125,17 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     const opponentVersionId = String(registered.id);
     await db.deliveryLadderEntry.update({ where: { userId: opponentUser.id },
       data: { state: "rated", rankedVersionId: opponentVersionId, rankedName: registered.name } });
-    const targetedSource = { ...bots.greedy, opponentVersionId };
+    const scenario = { map: "long", seed: 2147483647, flipped: true };
+    const targetedSource = { ...bots.greedy, opponentVersionId, scenario };
     await request(opponentPath, 401, { cookie: alice });
     await request(opponentPath + "?after=garbage", 400, { token: basic.secret });
     assert.ok(!(await json(opponentPath, 200, { token: basic.secret })).opponents.some(
       (item: { opponentVersionId: string }) => item.opponentVersionId === opponentVersionId));
     await request(agent + "/trials", 404, { token: capable.secret, key: randomUUID(), body: targetedSource });
+    for (const seed of [-1, 1.5, 2147483648]) {
+      await request(agent + "/trials", 400, { token: capable.secret, key: randomUUID(),
+        body: { ...targetedSource, scenario: { ...scenario, seed } } });
+    }
     await request(gamePath, 403, { cookie: bob, origin: "https://other.invalid",
       body: { action: "trial-consent", enabled: true } });
     await request(gamePath, 401, { token: other.secret, body: { action: "trial-consent", enabled: true } });
@@ -138,6 +143,8 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     await request(agent + "/trials", 404, { token: other.secret, key: randomUUID(), body: targetedSource });
     const standings = await (await request("/games/delivery?opponent=" + opponentVersionId, 200, { cookie: alice })).text();
     assert.match(standings, /Try against this player/);
+    assert.match(standings, /Trial conditions/);
+    assert.match(standings, /Long delivery city/);
     assert.match(standings, /Published quiet courier/);
     assert.ok(!standings.includes(bots.wait.sourceCode));
 
@@ -161,8 +168,14 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     const trialId = String(toolTrial.id);
     assert.equal(toolTrial.status, "queued");
     assert.equal(toolTrial.opponentVersionId, opponentVersionId);
-    const browserTrial = await json(gamePath, 202, { cookie: charlie, body: { action: "trial", ...targetedSource } });
+    assert.deepEqual(toolTrial.scenario, scenario);
+    const browserScenario = { map: "bottleneck", seed: 0, flipped: false };
+    const browserTrial = await json(gamePath, 202, { cookie: charlie,
+      body: { action: "trial", ...targetedSource, scenario: browserScenario } });
     assert.equal(browserTrial.opponentVersionId, opponentVersionId);
+    assert.deepEqual(browserTrial.scenario, browserScenario);
+    await request(agent + "/trials", 409, { token: capable.secret, key,
+      body: { ...targetedSource, scenario: { ...scenario, flipped: false } } });
     await request(agent + "/trials", 409, { token: capable.secret, key, body: bots.greedy });
     await request(agent + "/trials", 409, { token: capable.secret, key, body: { ...targetedSource, sourceCode: "print('different')" } });
     await request(agent + "/trials", 409, { token: capable.secret, key: randomUUID(), body: bots.greedy });
@@ -197,20 +210,26 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     assert.equal(result?.status, "completed");
     assert.equal((result?.result as { turns?: number })?.turns, 100);
     assert.deepEqual(result?.opponent, { opponentVersionId, botName: registered.name });
+    assert.deepEqual(result?.scenario, scenario);
     assert.ok(!JSON.stringify(result).includes("from collections import deque"));
     const replay = await db.deliveryMatch.findFirstOrThrow({ where: { id: trialId,
       ownerId: user.id, attempts: 1, evaluationId: null, versionB: opponentVersionId } });
     const frames = (replay.result as unknown as { frames: { actions: string[] }[] }).frames;
+    assert.equal(replay.rules, "delivery-v1-long");
+    assert.equal(replay.seed, scenario.seed);
+    assert.equal(replay.flipped, scenario.flipped);
     assert.ok(frames.slice(1).every(frame => frame.actions[1] === "WAIT"));
     const privatePage = "/games/delivery/matches/" + trialId;
     await request(privatePage, 404);
     await request(privatePage, 404, { cookie: bob });
     const ownerReplay = await (await request(privatePage, 200, { cookie: alice })).text();
     assert.match(ownerReplay, /Private trial against Published quiet courier/);
+    assert.match(ownerReplay, /<code>2147483647<\/code>/);
     assert.ok(!ownerReplay.includes(bots.wait.sourceCode));
     const replayTool = await toolFor(mcp, "get_replay", { matchId: trialId, fromTurn: 4, limit: 3 });
     assert.deepEqual((replayTool.turns as { turn: number }[]).map(row => row.turn), [4, 5, 6]);
     assert.equal(replayTool.nextTurn, 7);
+    assert.deepEqual(replayTool.scenario, scenario);
     await request(toolsPath + "get_replay", 404, { token: other.secret, body: { matchId: trialId } });
     await request(toolsPath + "get_replay", 400, { token: basic.secret, body: { matchId: trialId, limit: 26 } });
     for (const deadline = Date.now() + 15000; Date.now() < deadline; await pause(250)) {
@@ -218,7 +237,8 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
         status: "completed", evaluationId: null, versionB: opponentVersionId } })) break;
     }
     assert.equal(await db.deliveryMatch.count({ where: { id: browserTrial.id, ownerId: browserUser.id,
-      status: "completed", evaluationId: null, versionB: opponentVersionId } }), 1);
+      status: "completed", evaluationId: null, versionB: opponentVersionId,
+      rules: "delivery-v1-bottleneck", seed: 0, flipped: false } }), 1);
     const opponentRating = await db.deliveryLadderEntry.findUniqueOrThrow({ where: { userId: opponentUser.id } });
     assert.equal(opponentRating.activeVersionId, replacement.id);
     assert.equal(opponentRating.rankedVersionId, opponentVersionId);
@@ -312,17 +332,22 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     await request(submit(directId), 401, { token: ranked.secret, body: { sourceDigest: directDigest } });
 
     await db.deliveryMatch.update({ where: { id: trialId }, data: { createdAt: new Date(0) } });
-    const comparisonArgs = { baseline: bots.wait, candidate: bots.greedy, requestKey: randomUUID() };
+    const scenarios = [{ map: "short", seed: 783, flipped: false }, { map: "short", seed: 783, flipped: true }];
+    const comparisonArgs = { baseline: bots.wait, candidate: bots.greedy, requestKey: randomUUID(), scenarios };
     const deliveryCompare = await toolFor(mcp, "compare_delivery", comparisonArgs);
+    assert.deepEqual(deliveryCompare.scenarios, scenarios);
     const options = { comparisonId: deliveryCompare.comparisonId };
     assert.equal((await toolFor(mcp, "compare_delivery", comparisonArgs)).comparisonId, options.comparisonId);
     await request(toolsPath + "compare_delivery", 409, { token: capable.secret, key: comparisonArgs.requestKey,
-      body: { baseline: bots.greedy, candidate: bots.wait } });
+      body: { baseline: bots.wait, candidate: bots.greedy, scenarios: [{ seed: 88 }] } });
+    await request(toolsPath + "compare_delivery", 400, { token: capable.secret, key: randomUUID(),
+      body: { ...comparisonArgs, scenarios: [{ seed: 3 }, { seed: 3 }] } });
     await request(toolsPath + "get_delivery_comparison", 404, { token: other.secret, body: options });
     const compared = await until(() => toolFor(mcp!, "get_delivery_comparison", options), r => r.status === "completed");
     assert.equal(compared.total, 4);
     assert.equal(compared.comparedScenarios, 2);
     assert.equal(compared.ranked, false);
+    assert.deepEqual((compared.games as typeof scenarios).map(({ map, seed, flipped }) => ({ map, seed, flipped })), scenarios);
     const comparisons = compared.games as { baseline: { matchId: string }; candidate: { matchId: string } }[];
     for (const pair of comparisons) {
       const matches = await db.deliveryMatch.findMany({ where: { id: { in: [pair.baseline.matchId, pair.candidate.matchId] } } });

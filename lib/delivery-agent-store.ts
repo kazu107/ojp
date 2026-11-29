@@ -3,6 +3,7 @@ import type { AgentAccessToken, Prisma } from "@prisma/client";
 import { prisma } from "./db/prisma";
 import { isWellFormedText } from "./board-visualization";
 import { DELIVERY_TURNS, type DeliveryResult } from "./delivery-game";
+import { readDeliveryScenario } from "./delivery-scenarios";
 import {
   DeliveryError, deliveryEnabled, deliverySourceDigest, deliveryTrialOpponentName, enqueueDeliveryTrial,
   parseDeliveryBotName, parseDeliveryBotSource, registerDeliveryBotLocked, withDeliveryLock,
@@ -116,11 +117,12 @@ export async function enqueueAgentDeliveryTrial(principal: AgentPrincipal, body:
 
 export async function getAgentDeliveryTrial(ownerId: string, id: string) {
   const row = await prisma.deliveryMatch.findFirst({ where: { id, ownerId, evaluationId: null },
-    select: { id: true, status: true, createdAt: true, finishedAt: true, result: true, versionB: true } });
+    select: { id: true, status: true, createdAt: true, finishedAt: true, result: true, versionB: true,
+      rules: true, seed: true, flipped: true } });
   if (!row) throw new DeliveryError("Trial not found", 404);
   const r = row.result as unknown as DeliveryResult | null;
   const last = r?.frames.at(-1);
-  return { id: row.id, status: row.status, createdAt: row.createdAt, finishedAt: row.finishedAt,
+  return { id: row.id, status: row.status, createdAt: row.createdAt, finishedAt: row.finishedAt, scenario: readDeliveryScenario(row),
     opponent: row.versionB ? { opponentVersionId: row.versionB, botName: await deliveryTrialOpponentName(row.versionB) } : null,
     replayPath: "/games/delivery/matches/" + id,
     result: r && last ? { turns: last.turn, outcome: r.outcome, winner: r.winner, totals: r.totals,

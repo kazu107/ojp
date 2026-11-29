@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
+import { parseArgs } from "node:util";
 
 const BYTES = 65536;
 const API = "/api/agent/v1";
@@ -90,6 +91,11 @@ function clientFromEnvironment() {
     const requestKey = value === undefined ? randomUUID() : assertUuid(value, "Request key");
     return { ...await request("/" + name, body, requestKey, "/tools"), requestKey };
   }
+  async function requireScenarioSupport(comparison = false) {
+    const { trial } = await request("/game");
+    if (!trial?.defaultScenario || (comparison && !trial.maxComparisonScenarios))
+      throw new Error("This OJP server does not support custom delivery scenarios");
+  }
 
   return {
     get_game: () => request("/game"),
@@ -98,7 +104,10 @@ function clientFromEnvironment() {
     run_trial: async args => {
       const key = args.requestKey === undefined ? randomUUID() : assertUuid(args.requestKey, "Request key");
       const opponent = args.opponentVersionId === undefined ? undefined : assertUuid(args.opponentVersionId, "Opponent version ID");
-      const trial = await request("/trials", { ...sourceArgs(args), ...(opponent ? { opponentVersionId: opponent } : {}) }, key);
+      const submission = { ...sourceArgs(args), ...(opponent ? { opponentVersionId: opponent } : {}),
+        ...(args.scenario === undefined ? {} : { scenario: args.scenario }) };
+      if (args.scenario !== undefined) await requireScenarioSupport();
+      const trial = await request("/trials", submission, key);
       if (opponent && trial.opponentVersionId !== opponent) throw new Error("OJP did not confirm the requested opponent");
       return { ...trial, requestKey: key };
     },
@@ -117,10 +126,15 @@ function clientFromEnvironment() {
     get_registration: args => query("get_registration", args),
     get_replay: args => query("get_replay", args),
     get_delivery_comparison: args => query("get_delivery_comparison", args),
-    compare_delivery: args => queue("compare_delivery", {
-      baseline: sourceArgs(args.baseline ?? {}), candidate: sourceArgs(args.candidate ?? {}),
-      ...(args.opponentVersionId === undefined ? {} : { opponentVersionId: assertUuid(args.opponentVersionId, "Opponent version ID") }),
-    }, args.requestKey),
+    compare_delivery: async args => {
+      const submission = {
+        baseline: sourceArgs(args.baseline ?? {}), candidate: sourceArgs(args.candidate ?? {}),
+        ...(args.opponentVersionId === undefined ? {} : { opponentVersionId: assertUuid(args.opponentVersionId, "Opponent version ID") }),
+        ...(args.scenarios === undefined ? {} : { scenarios: args.scenarios }),
+      };
+      if (args.scenarios !== undefined) await requireScenarioSupport(true);
+      return queue("compare_delivery", submission, args.requestKey);
+    },
     get_practice_problem: args => query("get_practice_problem", args),
     submit_practice: args => queue("submit_practice", { problemId: args.problemId, ...sourceArgs(args) }, args.requestKey),
     get_practice_submission: args => query("get_practice_submission", args),
@@ -141,6 +155,11 @@ const id = { type: "string", format: "uuid" };
 const textId = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
 const source = { type: "object", properties: sourceSchema, required: ["language", "sourceCode"], additionalProperties: false };
 const comparison = { baseline: source, candidate: source, requestKey: id };
+const scenarioSchema = { type: "object", additionalProperties: false, properties: {
+  map: { type: "string", enum: ["classic", "short", "long", "bottleneck"], description: "Defaults to classic." },
+  seed: { type: "integer", minimum: 0, maximum: 2147483647, description: "Defaults to 11." },
+  flipped: { type: "boolean", description: "Swap starts and initial pickup priority. Defaults to false." },
+} };
 function tool(name, description, properties, required, annotations) {
   return { name, description, inputSchema: { type: "object", properties, required, additionalProperties: false }, annotations };
 }
@@ -155,6 +174,7 @@ const tools = [
     inputSchema: { type: "object", properties: {
       ...sourceSchema, requestKey: { type: "string", format: "uuid" },
       opponentVersionId: { type: "string", format: "uuid", description: "From list_opponents. Omit to use the standard bot." },
+      scenario: scenarioSchema,
     },
       required: ["language", "sourceCode"], additionalProperties: false } },
   { name: "get_trial", description: "Get your private trial status, results and replay. Wait before polling pending trials again.",
@@ -174,8 +194,9 @@ const tools = [
   tool("get_replay", "Read up to 25 turns of an accessible Delivery Duel replay, including actions, scoring events and major score swings.",
     { matchId: id, fromTurn: { type: "integer", minimum: 0, maximum: 100 }, limit: { type: "integer", minimum: 1, maximum: 25 } },
     ["matchId"], readOnly),
-  tool("compare_delivery", "Queue four private non-ranked games to compare two bots on two matching scenarios. Reuse requestKey on retries.",
-    { ...comparison, opponentVersionId: id }, ["baseline", "candidate"], queuedWrite),
+  tool("compare_delivery", "Queue one game per bot for each of up to two matching scenarios. Non-ranked; reuse requestKey on retries.",
+    { ...comparison, opponentVersionId: id,
+      scenarios: { type: "array", minItems: 1, maxItems: 2, items: scenarioSchema } }, ["baseline", "candidate"], queuedWrite),
   tool("get_delivery_comparison", "Read pair-by-pair scores, margin change and replay IDs for your Delivery Duel comparison.",
     { comparisonId: id }, ["comparisonId"], readOnly),
   tool("get_practice_problem", "Read a public non-contest practice problem and its public samples. Oversized fields are null; use the browser URL for those.",
@@ -238,14 +259,29 @@ async function readSource(path) {
 const usage = `Usage: node scripts/ojp-agent.mjs <command>
   game
   opponents [after]
-  trial <language> <file> [request-key]
-  trial-against <opponent-version-id> <language> <file> [request-key]
+  trial <language> <file> [request-key] [--map <map>] [--seed <integer>] [--swap]
+  trial-against <opponent-version-id> <language> <file> [request-key] [--map <map>] [--seed <integer>] [--swap]
   result <trial-id>
   draft <trial-id> <bot-name> <language> <file>
   submit <draft-id> <source-digest>
   mcp
 
 Set OJP_AGENT_TOKEN in the environment. OJP_AGENT_URL defaults to https://ojp.kazu107.xyz.`;
+
+async function runCliTrial(client, args, named) {
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
+    map: { type: "string" }, seed: { type: "string" }, swap: { type: "boolean" },
+  } });
+  const opponentVersionId = named ? positionals.shift() : undefined;
+  if ((named && !opponentVersionId) || positionals.length < 2 || positionals.length > 3) throw new Error(usage);
+  if (values.seed !== undefined && (!/^[0-9]{1,10}$/.test(values.seed) || Number(values.seed) > 2147483647))
+    throw new Error("Seed must be an integer from 0 to 2147483647");
+  const [language, file, requestKey] = positionals;
+  const scenario = Object.keys(values).length ? {
+    map: values.map, seed: values.seed === undefined ? undefined : Number(values.seed), flipped: values.swap,
+  } : undefined;
+  return client.run_trial({ opponentVersionId, language, sourceCode: await readSource(file), requestKey, scenario });
+}
 
 async function main([command, ...args]) {
   if (!command || command === "--help" || command === "help") { console.log(usage); return; }
@@ -254,10 +290,8 @@ async function main([command, ...args]) {
   let result;
   if (command === "game" && !args.length) result = await client.get_game();
   else if (command === "opponents" && args.length <= 1) result = await client.list_opponents({ after: args[0] });
-  else if (command === "trial" && (args.length === 2 || args.length === 3))
-    result = await client.run_trial({ language: args[0], sourceCode: await readSource(args[1]), requestKey: args[2] });
-  else if (command === "trial-against" && (args.length === 3 || args.length === 4))
-    result = await client.run_trial({ opponentVersionId: args[0], language: args[1], sourceCode: await readSource(args[2]), requestKey: args[3] });
+  else if (command === "trial" || command === "trial-against")
+    result = await runCliTrial(client, args, command === "trial-against");
   else if (command === "result" && args.length === 1) result = await client.get_trial({ trialId: args[0] });
   else if (command === "draft" && args.length === 4)
     result = await client.prepare_registration({ trialId: args[0], name: args[1], language: args[2], sourceCode: await readSource(args[3]) });

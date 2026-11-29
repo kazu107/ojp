@@ -5,6 +5,33 @@ import {
   standardDeliveryAction, type DeliveryAction, type Order,
 } from "../lib/delivery-game";
 import { liveMatchCount, planDeliveryMatches, rankDelivery, weeklyDeliveryCutoff } from "../lib/delivery-evaluation";
+import { DEFAULT_DELIVERY_COMPARISON, DEFAULT_DELIVERY_TRIAL, DELIVERY_TRIAL_MAPS, DELIVERY_TRIAL_SEED_MAX,
+  parseDeliveryComparisonScenarios, parseDeliveryScenario } from "../lib/delivery-scenarios";
+
+test("private scenarios preserve the default and reject invalid maps, seeds and comparison sizes", () => {
+  assert.deepEqual(parseDeliveryScenario(undefined), DEFAULT_DELIVERY_TRIAL);
+  assert.deepEqual(parseDeliveryScenario({}), DEFAULT_DELIVERY_TRIAL);
+  assert.deepEqual(parseDeliveryScenario({ seed: 0 }), { ...DEFAULT_DELIVERY_TRIAL, seed: 0 });
+  assert.deepEqual(parseDeliveryComparisonScenarios(undefined), DEFAULT_DELIVERY_COMPARISON);
+  for (const scenario of [null, [], { seed: -1 }, { seed: 0.5 }, { seed: "11" },
+    { seed: DELIVERY_TRIAL_SEED_MAX + 1 }, { map: "unknown" }, { flipped: "true" }, { unexplained: true }]) {
+    assert.equal(parseDeliveryScenario(scenario), null);
+  }
+  assert.equal(parseDeliveryComparisonScenarios([]), null);
+  assert.equal(parseDeliveryComparisonScenarios([{}, {}, {}]), null);
+  assert.equal(parseDeliveryComparisonScenarios([{}, { map: "classic", seed: 11 }]), null);
+  assert.equal(parseDeliveryComparisonScenarios([{ seed: 9 }, { seed: 9, flipped: true }])?.length, 2);
+  for (const map of DELIVERY_TRIAL_MAPS) {
+    for (const seed of [0, DELIVERY_TRIAL_SEED_MAX]) {
+      assert.deepEqual(parseDeliveryScenario({ map, seed, flipped: true }), { map, seed, flipped: true });
+      const base = new DeliveryGame(seed, false, undefined, map);
+      const swapped = new DeliveryGame(seed, true, undefined, map);
+      assert.deepEqual(swapped.board, base.board);
+      assert.deepEqual(swapped.orders, base.orders);
+      assert.deepEqual(swapped.frames[0].couriers, [...base.frames[0].couriers].reverse());
+    }
+  }
+});
 
 const wait: DeliveryAction = { kind: "WAIT" };
 const order: Order = { id: 1, from: { x: 1, y: 1 }, to: { x: 2, y: 1 }, opens: 1, deadline: 3, base: 40, size: 2 };

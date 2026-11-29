@@ -5,6 +5,7 @@ import { DELIVERY_TURNS, deliveryMapForRules, deliveryRulesForMap, type Delivery
 import { deliveryLadderEnabled, DELIVERY_PLACEMENT_SETS } from "./delivery-ladder";
 import { deliveryTrialOpponentsForVersions, isDeliveryVersionId } from "./delivery-opponents";
 import { DeliveryError, parseDeliveryBotSource, readDeliveryMatch, withDeliveryLock } from "./delivery-store";
+import { parseDeliveryComparisonScenarios, readDeliveryScenario, sameDeliveryScenario } from "./delivery-scenarios";
 
 export async function publishedDeliveryStanding(ownerId: string, db: Prisma.TransactionClient = prisma) {
   if (!deliveryLadderEnabled()) return null;
@@ -63,7 +64,7 @@ export async function readAgentDeliveryReplay(ownerId: string, matchId: string, 
     return { turn: frame.turn, change: (frame.couriers[0].score - frame.couriers[1].score) -
       (prev.couriers[0].score - prev.couriers[1].score) };
   }).filter(row => row.change).sort((a, b) => Math.abs(b.change) - Math.abs(a.change) || a.turn - b.turn).slice(0, 5) ?? [];
-  return { matchId, status: match.status, replayPath: "/games/delivery/matches/" + matchId,
+  return { matchId, status: match.status, replayPath: "/games/delivery/matches/" + matchId, scenario: match.scenario,
     names: match.names ?? ["Trial bot", match.trialOpponentName ?? "Standard delivery bot"],
     result: result ? { map: deliveryMapForRules(result.rules), seed: result.seed, flipped: result.flipped,
       availableTurns, winner: result.winner, outcome: result.outcome, totals: result.totals, faults: result.faults,
@@ -75,16 +76,14 @@ export async function readAgentDeliveryReplay(ownerId: string, matchId: string, 
 }
 
 const compareKind = "delivery-comparison";
-const scenarios = [
-  { rules: deliveryRulesForMap("classic"), seed: 11, flipped: false },
-  { rules: deliveryRulesForMap("short"), seed: 23, flipped: true },
-];
 type ComparisonPayload = { opponentVersionId: string | null; opponentName: string | null;
   games: { baselineId: string; candidateId: string; rules: DeliveryRules; seed: number; flipped: boolean }[] };
 
 export async function queueAgentDeliveryComparison(ownerId: string, key: string, body: Record<string, unknown>,
   authorize: (tx: Prisma.TransactionClient) => Promise<unknown>) {
   const baseline = parseDeliveryBotSource(body.baseline), candidate = parseDeliveryBotSource(body.candidate);
+  const scenarios = parseDeliveryComparisonScenarios(body.scenarios);
+  if (!scenarios) throw new DeliveryError("Use one or two distinct delivery scenarios");
   const opponentVersionId = body.opponentVersionId;
   if (opponentVersionId !== undefined && !isDeliveryVersionId(opponentVersionId)) throw new DeliveryError("Invalid delivery opponent");
   const digest = createHash("sha256").update(JSON.stringify([baseline, candidate, opponentVersionId ?? null])).digest("hex");
@@ -92,8 +91,11 @@ export async function queueAgentDeliveryComparison(ownerId: string, key: string,
     await authorize(tx);
     const existing = await tx.agentOperation.findUnique({ where: { ownerId_kind_requestKey: { ownerId, kind: compareKind, requestKey: key } } });
     if (existing) {
-      if (existing.digest !== digest) throw new DeliveryError("Comparison request key was already used for a different comparison", 409);
-      return { comparisonId: existing.id };
+      const previous = (existing.payload as unknown as ComparisonPayload).games;
+      if (existing.digest !== digest || previous.length !== scenarios.length ||
+          previous.some((game, index) => !sameDeliveryScenario(readDeliveryScenario(game), scenarios[index])))
+        throw new DeliveryError("Comparison request key was already used for a different comparison", 409);
+      return { comparisonId: existing.id, scenarios };
     }
     const opponent = opponentVersionId ? (await deliveryTrialOpponentsForVersions(ownerId, [opponentVersionId], tx))[0] : null;
     if (opponentVersionId && !opponent) throw new DeliveryError("This opponent is not available for trials", 404);
@@ -104,7 +106,8 @@ export async function queueAgentDeliveryComparison(ownerId: string, key: string,
     if (await tx.deliveryMatch.count({ where: { evaluationId: null, status: active } }) + 2 * scenarios.length > 8)
       throw new DeliveryError("Delivery trial queue is full", 429);
     const payload: ComparisonPayload = { opponentVersionId: opponentVersionId ?? null, opponentName: opponent?.botName ?? null,
-      games: scenarios.map(s => ({ ...s, baselineId: randomUUID(), candidateId: randomUUID() })) };
+      games: scenarios.map(s => ({ rules: deliveryRulesForMap(s.map), seed: s.seed, flipped: s.flipped,
+        baselineId: randomUUID(), candidateId: randomUUID() })) };
     const createdAt = new Date();
     await tx.deliveryMatch.createMany({ data: payload.games.flatMap((g, i) => [
       { id: g.baselineId, trialSource: baseline }, { id: g.candidateId, trialSource: candidate },
@@ -112,7 +115,7 @@ export async function queueAgentDeliveryComparison(ownerId: string, key: string,
       rules: g.rules, seed: g.seed, flipped: g.flipped, status: "queued" }))) });
     const id = randomUUID();
     await tx.agentOperation.create({ data: { id, ownerId, kind: compareKind, requestKey: key, digest, payload } });
-    return { comparisonId: id };
+    return { comparisonId: id, scenarios };
   });
 }
 

@@ -4,6 +4,7 @@ import { DELIVERY_CAPACITY, DELIVERY_TURNS } from "@/lib/delivery-game";
 import { DELIVERY_PYTHON_TEMPLATE } from "@/lib/delivery-templates";
 import { SUBMISSION_LANGUAGES } from "@/lib/languages";
 import { deliveryLadderEnabled } from "@/lib/delivery-ladder";
+import { DEFAULT_DELIVERY_TRIAL, DELIVERY_TRIAL_MAPS, DELIVERY_TRIAL_SEED_MAX, MAX_DELIVERY_COMPARISON_SCENARIOS } from "@/lib/delivery-scenarios";
 
 export async function GET(request: Request) {
   return agentHandler(async () => {
@@ -19,7 +20,9 @@ export async function GET(request: Request) {
         output: "Write exactly one action with a newline per turn and flush it. A well-formed but inapplicable action becomes WAIT.",
         scoring: "Delivery by the deadline earns base plus min(20, 2*(deadline-turn)). An expired carried order costs base. Both bots see the board before acting; contested pickup priority alternates.",
       },
-      trial: { seed: 11, opponent: "standard delivery bot", ranked: false, minimumIntervalSeconds: 30,
+      trial: { seed: DEFAULT_DELIVERY_TRIAL.seed, defaultScenario: DEFAULT_DELIVERY_TRIAL,
+        maps: DELIVERY_TRIAL_MAPS, minSeed: 0, maxSeed: DELIVERY_TRIAL_SEED_MAX, maxComparisonScenarios: MAX_DELIVERY_COMPARISON_SCENARIOS,
+        opponent: "standard delivery bot", ranked: false, minimumIntervalSeconds: 30,
         ...(deliveryLadderEnabled() ? { opponentsPath: "/api/agent/v1/delivery/opponents" } : {}) },
       registration: { canPrepareDraft: principal.scopes.includes("delivery:prepare"),
         canSubmit: principal.scopes.includes("delivery:submit"), requiresCompletedTrial: true },

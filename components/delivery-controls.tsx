@@ -8,6 +8,9 @@ import { DELIVERY_PYTHON_TEMPLATE } from "@/lib/delivery-templates";
 import { SUBMISSION_LANGUAGES, type SubmissionLanguage } from "@/lib/languages";
 import { languageLabel } from "@/lib/presentation";
 import type { DeliveryTrialOpponent } from "@/lib/delivery-opponents";
+import { deliveryMapLabels, type DeliveryMap } from "@/lib/delivery-game";
+import { DEFAULT_DELIVERY_TRIAL, DELIVERY_TRIAL_MAPS, DELIVERY_TRIAL_SEED_MAX,
+  parseDeliveryScenario, type DeliveryScenario } from "@/lib/delivery-scenarios";
 
 export function DeliveryRefresh({ pending, watch = false }: { pending: boolean; watch?: boolean }) {
   const router = useRouter();
@@ -70,15 +73,22 @@ export function DeliveryTrialConsent({ enabled }: { enabled: boolean }) {
   </div>;
 }
 
-function DeliveryTrialForm({ opponents, initial, disabled, run }: {
-  opponents: readonly DeliveryTrialOpponent[]; initial: string; disabled: boolean; run: (opponentVersionId?: string) => void;
+type ScenarioFields = { map: DeliveryMap; seedText: string; flipped: boolean };
+
+function DeliveryTrialForm({ opponents, initial, fields, setFields, disabled, run }: {
+  opponents: readonly DeliveryTrialOpponent[]; initial: string; fields: ScenarioFields;
+  setFields: (fields: ScenarioFields) => void; disabled: boolean;
+  run: (scenario: DeliveryScenario, opponentVersionId?: string) => void;
 }) {
   const { t } = useI18n();
   const [opponent, setOpponent] = useState(initial);
   const unavailable = Boolean(opponent && !opponents.some(item => item.opponentVersionId === opponent));
+  const scenario = /^[0-9]*$/.test(fields.seedText) ? parseDeliveryScenario({
+    map: fields.map, flipped: fields.flipped, seed: fields.seedText ? Number(fields.seedText) : DEFAULT_DELIVERY_TRIAL.seed,
+  }) : null;
   return <form id="delivery-trial" className="stack" onSubmit={event => {
     event.preventDefault();
-    if (!disabled && !unavailable) run(opponent || undefined);
+    if (!disabled && !unavailable && scenario) run(scenario, opponent || undefined);
   }}>
     {opponents.length || unavailable ? <label className="field">{t("Trial opponent")}
       <select value={opponent} onChange={event => setOpponent(event.target.value)}>
@@ -89,8 +99,39 @@ function DeliveryTrialForm({ opponents, initial, disabled, run }: {
         </option>)}
       </select>
     </label> : null}
+    <fieldset className="stack">
+      <legend>{t("Trial conditions")}</legend>
+      <div className="form-grid">
+        <label className="field">{t("Map")}
+          <select value={fields.map} onChange={event => setFields({ ...fields, map: event.target.value as DeliveryMap })}>
+            {DELIVERY_TRIAL_MAPS.map(map => <option key={map} value={map}>{t(deliveryMapLabels[map])}</option>)}
+          </select>
+        </label>
+        <div className="field">
+          <label className="field">{t("Seed")}
+            <input inputMode="numeric" autoComplete="off" value={fields.seedText} placeholder={String(DEFAULT_DELIVERY_TRIAL.seed)}
+              maxLength={10} aria-invalid={!scenario} aria-describedby={scenario ? undefined : "delivery-seed-error"}
+              onChange={event => setFields({ ...fields, seedText: event.target.value })} />
+          </label>
+          <div className="button-row"><button type="button" className="button button-secondary"
+            onClick={() => setFields({ ...fields,
+              seedText: String(crypto.getRandomValues(new Uint32Array(1))[0] & DELIVERY_TRIAL_SEED_MAX) })}>
+            {t("Random seed")}
+          </button></div>
+          {!scenario ? <small id="delivery-seed-error" role="alert">{t("Enter a whole-number seed from 0 to {max}.",
+            { max: DELIVERY_TRIAL_SEED_MAX })}</small> : null}
+        </div>
+        <label className="field">{t("Starting positions")}
+          <select value={fields.flipped ? "swapped" : "original"}
+            onChange={event => setFields({ ...fields, flipped: event.target.value === "swapped" })}>
+            <option value="original">{t("Original")}</option>
+            <option value="swapped">{t("Swapped")}</option>
+          </select>
+        </label>
+      </div>
+    </fieldset>
     <div className="button-row">
-      <button className="button button-secondary" type="submit" disabled={disabled || unavailable}>
+      <button className="button button-secondary" type="submit" disabled={disabled || unavailable || !scenario}>
         {t(opponents.length || unavailable ? "Run private trial" : "Try against the standard bot")}
       </button>
     </div>
@@ -109,6 +150,9 @@ export function DeliveryBotEditor({ bot, trialPending, opponents, selectedOppone
     ...(bot ? { [bot.language]: bot.sourceCode } : {}),
   });
   const [name, setName] = useState(bot?.name ?? "");
+  const [scenarioFields, setScenarioFields] = useState<ScenarioFields>({
+    map: DEFAULT_DELIVERY_TRIAL.map, seedText: String(DEFAULT_DELIVERY_TRIAL.seed), flipped: DEFAULT_DELIVERY_TRIAL.flipped,
+  });
   const sourceCode = drafts[language] ?? "";
   const initialOpponent = selectedOpponent ?? (invalidOpponent ? "unavailable" : "");
   return <div className="stack">
@@ -120,8 +164,9 @@ export function DeliveryBotEditor({ bot, trialPending, opponents, selectedOppone
     <CodeEditor language={language} value={sourceCode} minHeight={260}
       ariaLabel={t("Bot source code")} onChange={code => setDrafts(previous => ({ ...previous, [language]: code }))} />
     <DeliveryTrialForm key={initialOpponent} initial={initialOpponent} opponents={opponents}
+      fields={scenarioFields} setFields={setScenarioFields}
       disabled={pending || trialPending || !sourceCode.trim()}
-      run={opponentVersionId => void send("trial", { language, sourceCode, opponentVersionId })} />
+      run={(scenario, opponentVersionId) => void send("trial", { language, sourceCode, opponentVersionId, scenario })} />
     <label className="field">{t("Bot name")}
       <input value={name} onChange={e => setName(e.target.value)} maxLength={40} autoComplete="off" />
     </label>

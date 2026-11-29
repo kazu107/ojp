@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BoardPlayer } from "@/components/board-visualizer";
 import { DeliveryRefresh } from "@/components/delivery-controls";
-import { deliveryBoard, deliveryBoardReplay, deliveryMapForRules, deliveryMapLabels } from "@/lib/delivery-game";
+import { deliveryBoard, deliveryBoardReplay, deliveryMapLabels } from "@/lib/delivery-game";
 import { deliveryEnabled, readDeliveryMatch } from "@/lib/delivery-store";
 import { getI18n } from "@/lib/i18n/server";
 import { getOptionalCurrentUser } from "@/lib/store";
@@ -26,13 +26,17 @@ export default async function DeliveryMatchPage({ params }: { params: Promise<{ 
       {match.trialOpponentName ? <p>{t("Private trial against {name}", { name: match.trialOpponentName })}</p> : null}
       <Link className="button button-secondary" href="/games/delivery">{t("Delivery Duel")}</Link>
     </section>
+    <p className="text-soft">
+      {match.scenario.map ? <>{t("Map")}: {t(deliveryMapLabels[match.scenario.map])}{" · "}</> : null}
+      {t("Seed")}: <code>{match.scenario.seed}</code>{" · "}
+      {t("Starting positions")}: {t(match.scenario.flipped ? "Swapped" : "Original")}
+      {match.reused ? " · " + t("Reused match result") : null}
+    </p>
     {r && done ? <>
       <section className="panel stack">
         <h2 className="panel-title">{r.outcome === "double_forfeit" ? t("Both bots forfeited") :
           r.winner === null ? t("Delivery draw") :
             t("{name} wins", { name: names[r.winner] ?? (r.winner === 0 ? "A" : "B") })}</h2>
-        <p className="text-soft">{t(deliveryMapLabels[deliveryMapForRules(r.rules) ?? "classic"])}
-          {match.reused ? " · " + t("Reused match result") : null}</p>
         <div className="table-wrap"><table className="table">
           <thead><tr><th>{t("Bot")}</th><th>{t("Total delivery score")}</th><th>{t("Delivered orders")}</th><th>{t("Penalty")}</th><th>{t("Result")}</th></tr></thead>
           <tbody>{([0, 1] as const).map(seat => <tr key={seat}>

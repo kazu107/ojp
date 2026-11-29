@@ -3,7 +3,8 @@ import { Prisma, type DeliveryMatch } from "@prisma/client";
 import { prisma } from "./db/prisma";
 import { isSubmissionLanguage } from "./languages";
 import { isWellFormedText } from "./board-visualization";
-import { DELIVERY_DEFAULT_ENTRIES, DELIVERY_MAX_ENTRIES, DELIVERY_RULES, deliveryMapForRules, type DeliveryResult } from "./delivery-game";
+import { DELIVERY_DEFAULT_ENTRIES, DELIVERY_MAX_ENTRIES, deliveryMapForRules, deliveryRulesForMap, type DeliveryResult } from "./delivery-game";
+import { parseDeliveryScenario, readDeliveryScenario, sameDeliveryScenario } from "./delivery-scenarios";
 import { DELIVERY_LIVE_SEEDS, deliveryLiveKey, isSampledDelivery, liveMatchCount, planDeliveryMatches, rankDelivery, weeklyDeliveryCutoff, type ArenaEntry, type DeliveryStanding } from "./delivery-evaluation";
 import { DELIVERY_SOURCE_BYTES, playDeliveryMatch, type DeliveryBotSource } from "./delivery-runtime";
 import { deliveryLadderEnabled, isDeliveryLadderKind } from "./delivery-ladder";
@@ -125,7 +126,9 @@ export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?
 }) {
   guardEnabled();
   const source = parseDeliveryBotSource(raw);
-  const requestedOpponent = (raw as Record<string, unknown>).opponentVersionId;
+  const { opponentVersionId: requestedOpponent, scenario: requestedScenario } = raw as Record<string, unknown>;
+  const scenario = parseDeliveryScenario(requestedScenario);
+  if (!scenario) throw new DeliveryError("Invalid delivery scenario");
   if (requestedOpponent !== undefined && !isDeliveryVersionId(requestedOpponent))
     throw new DeliveryError("Invalid delivery opponent");
   const opponentVersionId = requestedOpponent ?? null;
@@ -138,12 +141,15 @@ export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?
       if (request) {
         if (request.sourceDigest !== sourceDigest) throw new DeliveryError("Trial request key was already used for different code", 409);
         const trial = await tx.deliveryMatch.findFirst({
-          where: { id: request.id, ownerId, evaluationId: null }, select: { id: true, status: true, versionB: true },
+          where: { id: request.id, ownerId, evaluationId: null },
+          select: { id: true, status: true, versionB: true, rules: true, seed: true, flipped: true },
         });
         if (!trial) throw new DeliveryError("Trial not found", 404);
         if (trial.versionB !== opponentVersionId)
           throw new DeliveryError("Trial request key was already used for a different opponent", 409);
-        return { id: trial.id, status: trial.status, opponentVersionId };
+        if (!sameDeliveryScenario(readDeliveryScenario(trial), scenario))
+          throw new DeliveryError("Trial request key was already used for a different scenario", 409);
+        return { id: trial.id, status: trial.status, opponentVersionId, scenario };
       }
     }
     if (opponentVersionId &&
@@ -157,14 +163,14 @@ export async function enqueueDeliveryTrial(ownerId: string, raw: unknown, agent?
       throw new DeliveryError("Delivery trial queue is full", 429);
     const createdAt = new Date();
     const trial = await tx.deliveryMatch.create({
-      data: { id: randomUUID(), ownerId, ordinal: 0, trialSource: source, rules: DELIVERY_RULES, versionB: opponentVersionId,
-        seed: 11, flipped: false, status: "queued", createdAt },
+      data: { id: randomUUID(), ownerId, ordinal: 0, trialSource: source, rules: deliveryRulesForMap(scenario.map),
+        versionB: opponentVersionId, seed: scenario.seed, flipped: scenario.flipped, status: "queued", createdAt },
       select: { id: true, status: true },
     });
     if (requestKey && sourceDigest) await tx.agentDeliveryTrial.create({
       data: { id: trial.id, ownerId, requestKey, sourceDigest, createdAt },
     });
-    return { ...trial, opponentVersionId };
+    return { ...trial, opponentVersionId, scenario };
   });
 }
 
@@ -466,7 +472,7 @@ export async function readDeliveryMatch(id: string, viewerId?: string) {
     result = original?.result as unknown as DeliveryResult | null;
     if (!result?.frames) return null;
   }
-  return { status: match.status, result, reused,
+  return { status: match.status, result, reused, scenario: readDeliveryScenario(match),
     trialOpponentName: match.evaluation ? null : await deliveryTrialOpponentName(match.versionB),
     names: match.evaluation ? [match.versionA, match.versionB].map(v =>
       (match.evaluation!.entries as ArenaEntry[]).find(e => e.versionId === v)?.name) : undefined };
