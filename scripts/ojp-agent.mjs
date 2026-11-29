@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 
 const BYTES = 65536;
-const API = "/api/agent/v1/delivery";
+const API = "/api/agent/v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const DECODER = () => new TextDecoder("utf-8", { fatal: true });
@@ -59,11 +59,11 @@ function clientFromEnvironment() {
   const token = process.env.OJP_AGENT_TOKEN;
   if (!/^ojp_agent_v1_[A-Za-z0-9_-]{43}$/.test(token ?? ""))
     throw new Error("Set OJP_AGENT_TOKEN to a valid OJP agent token");
-  async function request(path, body, requestKey) {
+  async function request(path, body, requestKey, namespace = "/delivery") {
     const headers = { Authorization: "Bearer " + token };
     if (body) headers["Content-Type"] = "application/json";
     if (requestKey) headers["Idempotency-Key"] = requestKey;
-    const response = await fetch(new URL(API + path, origin), {
+    const response = await fetch(new URL(API + namespace + path, origin), {
       method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined,
       redirect: "error", signal: AbortSignal.timeout(15000),
     });
@@ -76,12 +76,19 @@ function clientFromEnvironment() {
       throw new AgentApiError(response.status, bodyMessage, retry);
     }
     if (retry > 0) data.retryAfterSeconds = retry;
-    for (const key of ["reviewPath", "resultPath", "replayPath"]) {
+    for (const key of ["reviewPath", "resultPath", "replayPath", "standingsPath", "problemPath", "submissionPath"]) {
       if (typeof data[key] !== "string" || !data[key].startsWith("/")) continue;
       const url = new URL(data[key], origin);
       if (url.origin === origin.origin) data[key.replace("Path", "Url")] = url.href;
     }
     return data;
+  }
+  function query(name, args = {}) {
+    return request("/" + name, args, undefined, "/tools");
+  }
+  async function queue(name, body, value) {
+    const requestKey = value === undefined ? randomUUID() : assertUuid(value, "Request key");
+    return { ...await request("/" + name, body, requestKey, "/tools"), requestKey };
   }
 
   return {
@@ -107,6 +114,21 @@ function clientFromEnvironment() {
         throw new Error("Source digest must be the SHA-256 returned by prepare_registration");
       return request("/drafts/" + draftId + "/submit", { sourceDigest: args.sourceDigest });
     },
+    get_registration: args => query("get_registration", args),
+    get_replay: args => query("get_replay", args),
+    get_delivery_comparison: args => query("get_delivery_comparison", args),
+    compare_delivery: args => queue("compare_delivery", {
+      baseline: sourceArgs(args.baseline ?? {}), candidate: sourceArgs(args.candidate ?? {}),
+      ...(args.opponentVersionId === undefined ? {} : { opponentVersionId: assertUuid(args.opponentVersionId, "Opponent version ID") }),
+    }, args.requestKey),
+    get_practice_problem: args => query("get_practice_problem", args),
+    submit_practice: args => queue("submit_practice", { problemId: args.problemId, ...sourceArgs(args) }, args.requestKey),
+    get_practice_submission: args => query("get_practice_submission", args),
+    compare_heuristic: args => queue("compare_heuristic", {
+      problemId: args.problemId, baseline: sourceArgs(args.baseline ?? {}), candidate: sourceArgs(args.candidate ?? {}),
+      ...(args.sampleIndices === undefined ? {} : { sampleIndices: args.sampleIndices }),
+    }, args.requestKey),
+    get_heuristic_comparison: args => query("get_heuristic_comparison", args),
   };
 }
 
@@ -115,6 +137,15 @@ const sourceSchema = {
   sourceCode: { type: "string", maxLength: BYTES, description: "The code to test; do not include credentials" },
 };
 const trialId = { type: "string", format: "uuid", description: "ID returned by run_trial" };
+const id = { type: "string", format: "uuid" };
+const textId = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
+const source = { type: "object", properties: sourceSchema, required: ["language", "sourceCode"], additionalProperties: false };
+const comparison = { baseline: source, candidate: source, requestKey: id };
+function tool(name, description, properties, required, annotations) {
+  return { name, description, inputSchema: { type: "object", properties, required, additionalProperties: false }, annotations };
+}
+const readOnly = { readOnlyHint: true, openWorldHint: true };
+const queuedWrite = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const tools = [
   { name: "get_game", description: "Get Delivery Duel rules, protocol and starter code. Read-only.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
@@ -138,6 +169,26 @@ const tools = [
       draftId: { type: "string", format: "uuid" },
       sourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Exact sourceDigest returned by prepare_registration" },
     }, required: ["draftId", "sourceDigest"], additionalProperties: false } },
+  tool("get_registration", "Get your registered version, placement progress, standings and change from its prior published baseline.",
+    { versionId: id }, [], readOnly),
+  tool("get_replay", "Read up to 25 turns of an accessible Delivery Duel replay, including actions, scoring events and major score swings.",
+    { matchId: id, fromTurn: { type: "integer", minimum: 0, maximum: 100 }, limit: { type: "integer", minimum: 1, maximum: 25 } },
+    ["matchId"], readOnly),
+  tool("compare_delivery", "Queue four private non-ranked games to compare two bots on two matching scenarios. Reuse requestKey on retries.",
+    { ...comparison, opponentVersionId: id }, ["baseline", "candidate"], queuedWrite),
+  tool("get_delivery_comparison", "Read pair-by-pair scores, margin change and replay IDs for your Delivery Duel comparison.",
+    { comparisonId: id }, ["comparisonId"], readOnly),
+  tool("get_practice_problem", "Read a public non-contest practice problem and its public samples. Oversized fields are null; use the browser URL for those.",
+    { problemId: textId, sampleOffset: { type: "integer", minimum: 0, maximum: 4000 } }, ["problemId"], readOnly),
+  tool("submit_practice", "Make an official judge submission to a public ordinary practice problem, never to a contest. Call only when asked to submit; reuse requestKey on retries.",
+    { problemId: textId, ...sourceSchema, requestKey: id }, ["problemId", "language", "sourceCode"], queuedWrite),
+  tool("get_practice_submission", "Get your practice verdict, score, time and memory, without judge case names or private case data.",
+    { submissionId: textId }, ["submissionId"], readOnly),
+  tool("compare_heuristic", "Compare two solutions on up to five published sample inputs using the same pinned numeric scorer. Does not submit or affect rankings.",
+    { problemId: textId, ...comparison, sampleIndices: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 5, uniqueItems: true } },
+    ["problemId", "baseline", "candidate"], queuedWrite),
+  tool("get_heuristic_comparison", "Read per-sample score differences and changes for your public sample comparison.",
+    { comparisonId: textId }, ["comparisonId"], readOnly),
 ];
 
 function errorInfo(error) {

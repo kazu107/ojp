@@ -37,7 +37,8 @@ import {
   Visibility,
 } from "@/lib/types";
 import { Prisma } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { AGENT_HEURISTIC_JOB, runPublicHeuristicComparison } from "./agent-heuristic-practice";
 import {
   buildEditorDraftFromExtracted,
   buildProblemPackageZip,
@@ -1552,6 +1553,8 @@ async function enqueueJudgeJobDb(
       if (reason === "rejudge" && active.status === "queued") await tx.judgeJob.update({where:{id:active.id},data:{reason}});
       return false;
     }
+    if (reason === "normal" && submissionId.startsWith("s-agent-") &&
+        await tx.judgeJob.findFirst({ where: { submissionId, status: "completed" }, select: { id: true } })) return false;
     await tx.judgeJob.create({data:{id:nextJudgeJobId(),submissionId,reason,status:"queued"}});
     return true;
   });
@@ -1749,8 +1752,12 @@ async function claimNextPackageJobDb(): Promise<PackageJobRecord | null> {
       WITH candidate AS (
         SELECT id
         FROM "PackageJob"
-        WHERE status = 'queued' OR (status = 'running' AND "claimedAt" < ${staleBefore})
-        ORDER BY "createdAt" ASC
+        WHERE (status = 'queued' OR (status = 'running' AND "claimedAt" < ${staleBefore}))
+          AND ("fileName" <> ${AGENT_HEURISTIC_JOB} OR (
+            NOT EXISTS (SELECT 1 FROM "JudgeJob" WHERE status IN ('queued', 'running')) AND
+            NOT EXISTS (SELECT 1 FROM "HeuristicRun" WHERE status IN ('queued', 'running'))
+          ))
+        ORDER BY CASE WHEN "fileName" = ${AGENT_HEURISTIC_JOB} THEN 1 ELSE 0 END, "createdAt" ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
       )
@@ -2844,6 +2851,15 @@ export function getProblemPackageStorageRef(
   return store.problemPackageRefs[problemId];
 }
 
+export async function getPublicAgentPracticeProblem(id: string) {
+  await ensureStoreReady();
+  const problem = getProblemById(id);
+  if (!problem || problem.visibility !== "public" ||
+      findContestsIncludingProblem(id).some(contest => getContestStatus(contest) !== "ended"))
+    throw new HttpError("Public practice problem not found", 404);
+  return problem;
+}
+
 export async function recordCurrentProblemRevision(problem: Problem, actorId: string, kind: string) {
   return captureProblemRevision(problem, store.problemPackageRefs[problem.id] ?? null, store.problemPackages[problem.id] ?? null, actorId, kind);
 }
@@ -3080,6 +3096,20 @@ async function applyProblemPackageManifestInternal(
 }
 
 async function runPackageJobInternal(job: PackageJobRecord): Promise<void> {
+  if (job.type === "preview" && job.fileName === AGENT_HEURISTIC_JOB) {
+    let result: Prisma.InputJsonValue | undefined;
+    try {
+      result = await runPublicHeuristicComparison(job.problemId, job.storageRef, {
+        language: job.language, sourceCode: job.sourceCode,
+      }) as unknown as Prisma.InputJsonValue;
+    } catch {
+      // Private scorer or toolchain diagnostics are never sent to practice clients.
+    }
+    await prisma.packageJob.updateMany({ where: { id: job.id, status: "running", claimedBy: WORKER_INSTANCE_ID },
+      data: { status: result ? "completed" : "failed", finishedAt: new Date(), sourceCode: null,
+        storageRef: {}, result: result ?? Prisma.DbNull, error: result ? null : "Public sample comparison failed" } });
+    return;
+  }
   if (job.type === "preview" && isGamePreviewPayload(job.storageRef)) {
     try {
       let counter = 0;
@@ -3253,7 +3283,7 @@ export async function getPackageJobForViewer(jobId: string): Promise<PackageJobR
     where: { id: jobId },
   });
   const job = row ? toPackageJobRecord(row) : null;
-  if (!job) {
+  if (!job || job.fileName === AGENT_HEURISTIC_JOB) {
     throw new HttpError("package job not found", 404);
   }
   if (actor.role !== "admin" && job.requestedBy !== actor.id) {
@@ -3513,6 +3543,50 @@ export function getSubmissionById(submissionId: string): Submission | undefined 
 
 export async function createSubmission(input: CreateSubmissionInput): Promise<Submission> {
   const currentUser = await getCurrentUser();
+  return createSubmissionForUser(input, currentUser);
+}
+
+export async function createAgentPracticeSubmission(ownerId: string, input: Pick<CreateSubmissionInput, "problemId" | "language" | "sourceCode">,
+  key: string, authorize: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+  if (!STORE_DB_SYNC_ENABLED || JUDGE_PROCESS_MODE !== "web") throw new HttpError("Agent submissions require a dedicated judge worker", 503);
+  // The ID is deterministic even if the request disconnects after the snapshot is stored.
+  const id = "s-agent-" + createHash("sha256").update(JSON.stringify([ownerId, key])).digest("hex").slice(0, 32);
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${"agent-practice:" + ownerId}))::text`;
+    await authorize(tx);
+    const problem = await getPublicAgentPracticeProblem(input.problemId);
+    if (problem.heuristic || problem.judgeType === "interactive") throw new HttpError("This problem is not a standard practice task", 400);
+    const currentUser = findUser(ownerId);
+    if (!currentUser) throw new HttpError("authentication required", 401);
+    assertActiveUser(currentUser);
+    const existing = findSubmissionByIdInternal(id);
+    if (existing) {
+      if (existing.userId !== ownerId || existing.problemId !== input.problemId ||
+          existing.language !== input.language || existing.sourceCode !== input.sourceCode)
+        throw new HttpError("Submission request key was already used for different code or problem", 409);
+      // Repair an interrupted enqueue without resetting a started or finished attempt.
+      await persistStoreSnapshotNow();
+      await prisma.submissionRuntimeState.createMany({ skipDuplicates: true,
+        data: { submissionId: id, status: "queued", score: 0, totalTimeMs: 0, peakMemoryKb: 0 } });
+      return existing;
+    }
+    return createSubmissionForUser({ ...input, contestId: null }, currentUser, id);
+  }, { maxWait: 5000, timeout: 30000 });
+}
+
+export async function readAgentPracticeSubmission(ownerId: string, id: string) {
+  await ensureStoreReady();
+  const existing = findSubmissionByIdInternal(id);
+  if (!existing || existing.userId !== ownerId || existing.contestId || existing.virtualParticipationId)
+    throw new HttpError("Practice submission not found", 404);
+  if (existing.heuristic) throw new HttpError("Practice submission not found", 404);
+  await getPublicAgentPracticeProblem(existing.problemId);
+  const result = await getSubmissionWithAccess(id, ownerId);
+  if (!result) throw new HttpError("Practice submission not found", 404);
+  return result.submission;
+}
+
+async function createSubmissionForUser(input: CreateSubmissionInput, currentUser: User, agentSubmissionId?: string): Promise<Submission> {
   assertActiveUser(currentUser);
 
   const problem = resolveProblemIfExists(input.problemId);
@@ -3553,7 +3627,7 @@ export async function createSubmission(input: CreateSubmissionInput): Promise<Su
     }
   }
 
-  enforceSubmissionRateLimit(currentUser.id, problem.id, isAdminBypass(currentUser));
+  enforceSubmissionRateLimit(currentUser.id, problem.id, !agentSubmissionId && isAdminBypass(currentUser));
 
   const submittedAt = nowIso();
   if (contestId) {
@@ -3584,7 +3658,7 @@ export async function createSubmission(input: CreateSubmissionInput): Promise<Su
     ...(numeric?{heuristic:true as const}:{}),
     problemRevisionId:revision.id,
     judgeRevisionId:revision.id,
-    id: nextSubmissionId(),
+    id: agentSubmissionId ?? nextSubmissionId(),
     userId: currentUser.id,
     problemId: problem.id,
     contestId,

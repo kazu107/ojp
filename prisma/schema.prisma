@@ -158,6 +158,18 @@ model AgentDeliveryDraft {
   @@index([tokenId])
 }
 
+model AgentOperation {
+  id         String   @id
+  ownerId    String
+  kind       String
+  requestKey String
+  digest     String
+  payload    Json
+  createdAt  DateTime @default(now())
+
+  @@unique([ownerId, kind, requestKey])
+}
+
 model DeliveryMatch {
   id           String             @id
   evaluationId String?

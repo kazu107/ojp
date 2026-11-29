@@ -57,6 +57,7 @@
     "db:delivery:ladder": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/delivery-ladder-schema.sql",
     "db:delivery:agent": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/delivery-agent-schema.sql",
     "db:delivery:trial-consent": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/delivery-trial-consent-schema.sql",
+    "db:agent-tools": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/agent-tools-schema.sql",
     "agent:delivery": "node scripts/ojp-agent.mjs",
     "test:delivery": "tsx --test tests/delivery-game.test.ts tests/delivery-runtime.test.ts tests/delivery-ladder.test.ts",
     "test:delivery:integration": "tsx --test --test-concurrency=1 tests/delivery-store.integration.test.ts tests/delivery-ladder.integration.test.ts",

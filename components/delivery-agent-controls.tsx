@@ -20,6 +20,9 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
   const { t } = useI18n(), router = useRouter();
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<TokenMode>("trial");
+  const [practiceSubmit, setPracticeSubmit] = useState(false);
+  const [practiceCompare, setPracticeCompare] = useState(false);
+  const [practiceRead, setPracticeRead] = useState(false);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -31,10 +34,14 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
     setError("");
     setNotice("");
     try {
-      const result = await post("/api/agent-access/tokens", { label, allowDrafts: mode !== "trial", allowSubmit: mode === "submit" });
+      const result = await post("/api/agent-access/tokens", { label, allowDrafts: mode !== "trial",
+        allowSubmit: mode === "submit", practiceSubmit, practiceCompare, practiceRead });
       setSecret(result.secret);
       setLabel("");
       setMode("trial");
+      setPracticeSubmit(false);
+      setPracticeCompare(false);
+      setPracticeRead(false);
       router.refresh();
     } catch (e) { setError(t(e instanceof Error ? e.message : "Agent integration request failed")); }
     finally { setBusy(false); }
@@ -76,6 +83,16 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
           {t("An agent with this token can replace your registered bot and start ranked evaluation without browser approval.")}
         </p> : null}
       </fieldset>
+      <fieldset className="stack">
+        <legend>{t("Practice problems")}</legend>
+        <label><input type="checkbox" checked={practiceRead || practiceSubmit || practiceCompare}
+          disabled={practiceSubmit || practiceCompare} onChange={event => setPracticeRead(event.target.checked)} />
+          {" "}{t("Allow reading public practice problems from MCP")}</label>
+        <label><input type="checkbox" checked={practiceSubmit} onChange={event => setPracticeSubmit(event.target.checked)} />
+          {" "}{t("Allow ordinary practice submissions from MCP")}</label>
+        <label><input type="checkbox" checked={practiceCompare} onChange={event => setPracticeCompare(event.target.checked)} />
+          {" "}{t("Allow heuristic public sample comparisons from MCP")}</label>
+      </fieldset>
       <div className="button-row">
         <button className="button button-primary" type="submit" disabled={busy || !label.trim()}>{t("Create agent token")}</button>
       </div>
@@ -93,8 +110,13 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
       <thead><tr><th>{t("Token label")}</th><th>{t("Permissions")}</th><th>{t("Token expiration")}</th><th>{t("Status")}</th><th>{t("Actions")}</th></tr></thead>
       <tbody>{tokens.map(token => <tr key={token.id}>
         <td>{token.label}</td>
-        <td>{token.scopes.includes("delivery:submit") ? t("Trial, drafts and ranked submission") :
-          token.scopes.includes("delivery:prepare") ? t("Trial and registration drafts") : t("Trial only")}</td>
+        <td>{[
+          token.scopes.includes("delivery:submit") ? t("Trial, drafts and ranked submission") :
+            token.scopes.includes("delivery:prepare") ? t("Trial and registration drafts") : t("Trial only"),
+          ...(token.scopes.includes("practice:read") ? [t("Practice problem reading")] : []),
+          ...(token.scopes.includes("practice:submit") ? [t("Ordinary practice submissions")] : []),
+          ...(token.scopes.includes("practice:compare") ? [t("Heuristic public sample comparisons")] : []),
+        ].join(" / ")}</td>
         <td>{token.expiresLabel}</td>
         <td>{token.state === "revoked" ? t("Revoked") : token.state === "expired" ? t("Expired") : t("Active")}</td>
         <td>{token.state === "active" ? <button className="button button-secondary" type="button" disabled={busy}

@@ -9,9 +9,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { PrismaClient } from "@prisma/client";
 import { encode } from "next-auth/jwt";
 import { deliveryTestBots as bots } from "./delivery-bots";
+import { createHeuristicExample } from "../lib/heuristic-examples";
+import AdmZip from "adm-zip";
 
 const agent = "/api/agent/v1/delivery";
 const browser = "/api/agent-access";
+const toolsPath = "/api/agent/v1/tools/";
 const origin = process.env.DELIVERY_TEST_ORIGIN;
 const exec = promisify(execFile);
 
@@ -22,7 +25,7 @@ function toolData(result: Awaited<ReturnType<Client["callTool"]>>): Record<strin
   return data as Record<string, unknown>;
 }
 
-test("agent trials and atomic browser or MCP registration with scoped tokens", {
+test("MCP trials, registration, replay, paired comparisons and public practice judging", {
   skip: !origin, timeout: 100000,
 }, async () => {
   assert.equal(origin, "http://127.0.0.1:3118");
@@ -44,6 +47,7 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
   let worker: ReturnType<typeof spawn> | undefined;
   let mcp: Client | undefined;
   let submissionMcp: Client | undefined;
+  let practiceMcp: Client | undefined;
   let log = "";
 
   async function request(path: string, expected: number, options: {
@@ -71,6 +75,24 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     return response.json();
   }
   const connect = (token: string) => ({ OJP_AGENT_URL: origin!, OJP_AGENT_TOKEN: token });
+  function toolFor(client: Client, name: string, args: Record<string, unknown> = {}) {
+    return client.callTool({ name, arguments: args }).then(toolData);
+  }
+  async function until(read: () => Promise<Record<string, unknown>>, stop: (r: Record<string, unknown>) => boolean) {
+    for (const deadline = Date.now() + 30000; Date.now() < deadline; await pause(250)) {
+      const value = await read();
+      if (stop(value)) return value;
+    }
+    throw Error("Timed out waiting for the isolated worker");
+  }
+  async function upload(problemId: string, zip: Buffer) {
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(zip)]), "agent-fixture.zip");
+    const result = await fetch(origin + "/api/problems/" + problemId + "/package", {
+      method: "POST", headers: { Cookie: admin }, body: form, signal: AbortSignal.timeout(12000),
+    });
+    assert.equal(result.status, 201, await result.text());
+  }
 
   try {
     const { user } = await json("/api/me", 200, { cookie: alice });
@@ -129,7 +151,9 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     mcp = new Client({ name: "ojp-agent-test", version: "1.0.0" });
     await mcp.connect(transport);
     assert.deepEqual((await mcp.listTools()).tools.map(tool => tool.name).sort(),
-      ["get_game", "get_trial", "list_opponents", "prepare_registration", "run_trial", "submit_registration"]);
+      ["compare_delivery", "compare_heuristic", "get_delivery_comparison", "get_game", "get_heuristic_comparison",
+        "get_practice_problem", "get_practice_submission", "get_registration", "get_replay", "get_trial",
+        "list_opponents", "prepare_registration", "run_trial", "submit_practice", "submit_registration"]);
     const directory = toolData(await mcp.callTool({ name: "list_opponents", arguments: {} }));
     const listed = (directory.opponents as Record<string, unknown>[]).find(item => item.opponentVersionId === opponentVersionId);
     assert.deepEqual(listed, { opponentVersionId, botName: registered.name, username: opponentUser.username });
@@ -184,6 +208,11 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     const ownerReplay = await (await request(privatePage, 200, { cookie: alice })).text();
     assert.match(ownerReplay, /Private trial against Published quiet courier/);
     assert.ok(!ownerReplay.includes(bots.wait.sourceCode));
+    const replayTool = await toolFor(mcp, "get_replay", { matchId: trialId, fromTurn: 4, limit: 3 });
+    assert.deepEqual((replayTool.turns as { turn: number }[]).map(row => row.turn), [4, 5, 6]);
+    assert.equal(replayTool.nextTurn, 7);
+    await request(toolsPath + "get_replay", 404, { token: other.secret, body: { matchId: trialId } });
+    await request(toolsPath + "get_replay", 400, { token: basic.secret, body: { matchId: trialId, limit: 26 } });
     for (const deadline = Date.now() + 15000; Date.now() < deadline; await pause(250)) {
       if (await db.deliveryMatch.count({ where: { id: browserTrial.id, ownerId: browserUser.id,
         status: "completed", evaluationId: null, versionB: opponentVersionId } })) break;
@@ -226,6 +255,9 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     assert.equal(await db.deliveryBotVersion.count({ where: { userId: user.id } }), 2);
     assert.equal((await db.agentDeliveryDraft.findUniqueOrThrow({ where: { id: fresh.id } })).sourceCode, null);
 
+    await db.deliveryLadderEntry.update({ where: { userId: user.id }, data: {
+      state: "rated", rankedVersionId: active.id, rankedRating: 1500, rankedScore: 1250, rankedDeviation: 250,
+    } });
     const submit = (id: string) => agent + "/drafts/" + id + "/submit";
     await request(submit(fresh.id), 401, { cookie: alice, body: { sourceDigest: fresh.sourceDigest } });
     await request(submit(fresh.id), 403, { token: capable.secret, body: { sourceDigest: fresh.sourceDigest } });
@@ -261,12 +293,114 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     const entry = await db.deliveryLadderEntry.findUniqueOrThrow({ where: { userId: user.id } });
     assert.equal(entry.activeVersionId, newVersion.id);
     assert.equal(entry.state, "pending");
+    const waitingStatus = await toolFor(submissionMcp, "get_registration", { versionId: newVersion.id });
+    assert.equal(waitingStatus.status, "pending");
+    assert.equal((waitingStatus.baseline as { rating: number }).rating, 1500);
+    assert.equal(waitingStatus.delta, null);
+    await db.deliveryLadderEntry.update({ where: { userId: user.id }, data: {
+      state: "rated", rankedVersionId: newVersion.id, rankedRating: 1540, rankedScore: 1340, rankedDeviation: 200, sets: 6,
+    } });
+    const ratedStatus = await toolFor(submissionMcp, "get_registration", { versionId: newVersion.id });
+    assert.equal(ratedStatus.status, "rated");
+    assert.equal((ratedStatus.delta as { rating: number }).rating, 40);
+    await request(toolsPath + "get_registration", 404, { token: other.secret, body: { versionId: newVersion.id } });
     assert.equal((await db.agentDeliveryDraft.findUniqueOrThrow({ where: { id: directId } })).sourceCode, null);
     await request(submit(stale.id), 409, { token: ranked.secret, body: { sourceDigest: stale.sourceDigest } });
     const revokedDraft = await json(agent + "/drafts", 201, { token: ranked.secret, body: { ...draftBody, name: "Revoked draft" } });
     await request(browser + "/tokens/" + ranked.token.id + "/revoke", 200, { cookie: alice, body: {} });
     await request(submit(revokedDraft.id), 401, { token: ranked.secret, body: { sourceDigest: revokedDraft.sourceDigest } });
     await request(submit(directId), 401, { token: ranked.secret, body: { sourceDigest: directDigest } });
+
+    await db.deliveryMatch.update({ where: { id: trialId }, data: { createdAt: new Date(0) } });
+    const comparisonArgs = { baseline: bots.wait, candidate: bots.greedy, requestKey: randomUUID() };
+    const deliveryCompare = await toolFor(mcp, "compare_delivery", comparisonArgs);
+    const options = { comparisonId: deliveryCompare.comparisonId };
+    assert.equal((await toolFor(mcp, "compare_delivery", comparisonArgs)).comparisonId, options.comparisonId);
+    await request(toolsPath + "compare_delivery", 409, { token: capable.secret, key: comparisonArgs.requestKey,
+      body: { baseline: bots.greedy, candidate: bots.wait } });
+    await request(toolsPath + "get_delivery_comparison", 404, { token: other.secret, body: options });
+    const compared = await until(() => toolFor(mcp!, "get_delivery_comparison", options), r => r.status === "completed");
+    assert.equal(compared.total, 4);
+    assert.equal(compared.comparedScenarios, 2);
+    assert.equal(compared.ranked, false);
+    const comparisons = compared.games as { baseline: { matchId: string }; candidate: { matchId: string } }[];
+    for (const pair of comparisons) {
+      const matches = await db.deliveryMatch.findMany({ where: { id: { in: [pair.baseline.matchId, pair.candidate.matchId] } } });
+      assert.equal(matches.length, 2);
+      assert.deepEqual(matches.map(x => [x.rules, x.seed, x.flipped, x.ownerId, x.evaluationId]),
+        Array(2).fill([matches[0].rules, matches[0].seed, matches[0].flipped, user.id, null]));
+    }
+
+    const taskAccess = await json(browser + "/tokens", 201, { cookie: alice, body: { label: "Practice", allowDrafts: false,
+      practiceSubmit: true, practiceCompare: true } });
+    const readAccess = await json(browser + "/tokens", 201, { cookie: bob, body: { label: "Read practice", allowDrafts: false,
+      practiceRead: true } });
+    practiceMcp = new Client({ name: "ojp-agent-practice-test", version: "1.0.0" });
+    await practiceMcp.connect(new StdioClientTransport({ command: process.execPath,
+      args: ["scripts/ojp-agent.mjs", "mcp"], env: connect(taskAccess.secret) }));
+    const fixture = (visibility: string, slug: string) => ({
+      title: "Agent practice fixture", slug: slug + "-" + suffix, visibility, timeLimitMs: 1000, memoryLimitMb: 128,
+      statementMarkdown: "Print twice the given integer.", inputDescription: "An integer", outputDescription: "Twice the integer",
+    });
+    const practice = (await json("/api/problems", 201, { cookie: admin, body: fixture("public", "agent-public") })).problem;
+    const privateProblem = (await json("/api/problems", 201, { cookie: admin, body: fixture("private", "agent-private") })).problem;
+    const zip = new AdmZip();
+    zip.addFile("statement.md", Buffer.from("Print twice the given integer."));
+    zip.addFile("config.json", Buffer.from(JSON.stringify({
+      timeLimitMs: 1000, memoryLimitMb: 128, groups: ["hidden-agent-fixture"],
+    })));
+    zip.addFile("tests/hidden-agent-fixture/1.in", Buffer.from("731835\n"));
+    zip.addFile("tests/hidden-agent-fixture/1.out", Buffer.from("1463670\n"));
+    zip.addFile("samples/1.in", Buffer.from("4\n"));
+    zip.addFile("samples/1.out", Buffer.from("8\n"));
+    await upload(practice.id, zip.toBuffer());
+    const problemPublic = await toolFor(practiceMcp, "get_practice_problem", { problemId: practice.id });
+    assert.equal(problemPublic.sampleCount, 1);
+    assert.match(JSON.stringify(problemPublic), /"input":"4\\n"/);
+    assert.ok(!JSON.stringify(problemPublic).includes("731835"));
+    await request(toolsPath + "get_practice_problem", 403, { token: basic.secret, body: { problemId: practice.id } });
+    await request(toolsPath + "get_practice_problem", 404, { token: taskAccess.secret, body: { problemId: privateProblem.id } });
+    const reserved = (await json("/api/problems", 201, { cookie: admin, body: fixture("public", "agent-reserved") })).problem;
+    await json("/api/contests", 201, { cookie: admin, body: {
+      title: "Scheduled contest fixture", slug: "agent-scheduled-" + suffix, visibility: "private",
+      startAt: new Date(Date.now() + 300000).toISOString(), endAt: new Date(Date.now() + 600000).toISOString(),
+      problems: [{ problemId: reserved.id, label: "A", score: 100, orderIndex: 0 }],
+    } });
+    await request(toolsPath + "get_practice_problem", 404, { token: taskAccess.secret, body: { problemId: reserved.id } });
+    const submission = { problemId: practice.id, language: "python", sourceCode: "print(int(input())*2)\n" };
+    await request(toolsPath + "submit_practice", 403, { token: readAccess.secret, key: randomUUID(), body: submission });
+    await request(toolsPath + "submit_practice", 404, { token: taskAccess.secret, key: randomUUID(),
+      body: { ...submission, problemId: reserved.id } });
+    await request(toolsPath + "submit_practice", 400, { token: taskAccess.secret, key: randomUUID(),
+      body: { ...submission, contestId: "c6000" } });
+    const attempt = { ...submission, requestKey: randomUUID() };
+    const results = await Promise.all([toolFor(practiceMcp, "submit_practice", attempt), toolFor(practiceMcp, "submit_practice", attempt)]);
+    assert.equal(results[0].submissionId, results[1].submissionId);
+    const submissionLookup = { submissionId: results[0].submissionId };
+    await request(toolsPath + "get_practice_submission", 404, { token: readAccess.secret, body: submissionLookup });
+    const judged = await until(() => toolFor(practiceMcp!, "get_practice_submission", submissionLookup), r => Boolean(r.judgedAt));
+    assert.equal(judged.status, "accepted");
+    assert.ok(!JSON.stringify(judged).includes("hidden-agent-fixture") && !JSON.stringify(judged).includes(submission.sourceCode));
+    assert.equal(await db.judgeJob.count({ where: { submissionId: String(results[0].submissionId) } }), 1);
+    const numeric = createHeuristicExample("knapsack", { provisional: 2, system: 2 });
+    const hp = (await json("/api/problems", 201, { cookie: admin,
+      body: { ...numeric.settings, visibility: "public", slug: "agent-heuristic-" + suffix } })).problem;
+    await upload(hp.id, numeric.zip);
+    const heuristicArgs = { problemId: hp.id, sampleIndices: [1, 2], requestKey: randomUUID(),
+      baseline: { language: "python", sourceCode: numeric.solutions.baseline },
+      candidate: { language: "python", sourceCode: numeric.solutions.optimal } };
+    const comparison = await toolFor(practiceMcp, "compare_heuristic", heuristicArgs);
+    const heuristicLookup = { comparisonId: comparison.comparisonId };
+    assert.equal((await toolFor(practiceMcp, "compare_heuristic", heuristicArgs)).comparisonId, comparison.comparisonId);
+    await request(toolsPath + "get_heuristic_comparison", 403, { token: readAccess.secret, body: heuristicLookup });
+    const scored = await until(() => toolFor(practiceMcp!, "get_heuristic_comparison", heuristicLookup),
+      r => r.status === "completed" || r.status === "failed");
+    assert.equal(scored.status, "completed");
+    const scores = scored.result as { pairedSamples: number; cases: { sampleIndex: number; outcome: string }[] };
+    assert.equal(scores.pairedSamples, 2);
+    assert.deepEqual(scores.cases.map(row => [row.sampleIndex, row.outcome]), [[1, "better"], [2, "better"]]);
+    assert.equal(await db.heuristicRun.count({ where: { problemId: hp.id } }), 0);
+    assert.equal((await db.packageJob.findUniqueOrThrow({ where: { id: String(comparison.comparisonId) } })).sourceCode, null);
 
     const pending = await json(agent + "/drafts", 201, { token: capable.secret, body: draftBody });
     await request(browser + "/tokens/" + capable.token.id + "/revoke", 200, { cookie: alice, body: {} });
@@ -294,6 +428,7 @@ test("agent trials and atomic browser or MCP registration with scoped tokens", {
     if (log) console.error(log);
     throw error;
   } finally {
+    if (practiceMcp) await practiceMcp.close();
     if (submissionMcp) await submissionMcp.close();
     if (mcp) await mcp.close();
     worker?.kill("SIGTERM");

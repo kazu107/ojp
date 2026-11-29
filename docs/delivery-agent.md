@@ -4,8 +4,9 @@ The local connector runs the user's existing coding agent outside OJP. OJP
 does not receive an AI provider API key. The agent can fetch the protocol,
 queue private non-ranked trials and read its own results, and optionally
 prepare a registration draft. Explicit submission permission also lets it
-register or replace the owner's ranked Delivery Duel bot. Ordinary problem
-submissions and contest submissions are not part of this API.
+register or replace the owner's ranked Delivery Duel bot. Additional opt-in
+permissions cover public practice problems. This API never submits to a
+contest or a virtual contest.
 
 ## CLI
 
@@ -55,6 +56,15 @@ This process does not bind a port. It exposes only:
 | `get_trial` | Read the caller's trial status, summary, and replay URL |
 | `prepare_registration` | Create a browser review link from the exact tested code |
 | `submit_registration` | Register that draft for rated evaluation with an explicitly authorized token |
+| `get_registration` | Read your version's placement status and published standing, optionally by version ID |
+| `get_replay` | Read a public or own trial replay, scoring events, and key score swings; up to 25 turns per call |
+| `compare_delivery` | Run a private paired comparison of two bot versions |
+| `get_delivery_comparison` | Read matched scores, win counts, margin changes, and replay IDs |
+| `get_practice_problem` | Read a public practice problem and its published samples |
+| `submit_practice` | Submit to the standard judge for a public ordinary practice problem |
+| `get_practice_submission` | Read your practice verdict, score, time and memory |
+| `compare_heuristic` | Score two solutions on the same published samples without submitting |
+| `get_heuristic_comparison` | Read paired sample scores, mean change and regressed samples |
 
 The MCP tools accept code content, not arbitrary filesystem paths. Only the
 interactive CLI can read an explicitly supplied local source file. MCP
@@ -85,6 +95,60 @@ Retrying the same draft cannot create another registered version. Revocation
 invalidates pending drafts, and applied drafts discard their source copy.
 Revocation does not interrupt trials that were already accepted.
 
+## Results and comparisons
+
+Call `get_registration` with the `versionId` returned by
+`submit_registration` to poll placement. Progress is reported as evaluation
+sets. Once that version is ranked, `delta` compares the current published
+standing against the previous one captured at registration. A positive
+`rankChange` is an improvement. Old registrations may have no saved baseline.
+
+`get_replay` accepts a `matchId`, optional `fromTurn`, and `limit`. Starting
+at turn 0 includes the initial state. Use `nextTurn` to continue. It does not
+return opponent source, and a private replay is only readable by its owner.
+
+`compare_delivery` accepts `baseline` and `candidate` objects containing
+`language` and `sourceCode`, with an optional `opponentVersionId` from
+`list_opponents`. The opponent defaults to the standard courier. Both codes
+play the same two scenarios, one with swapped starts. A chosen opponent's
+published version stays pinned. A comparison queues four matches, shares
+the normal trial limits, and has no effect on rating. The average margin
+change includes only scenarios completed without a bot fault in both runs.
+
+## Practice problems
+
+Choose the practice permissions separately when issuing a token. Reading
+public practice problems is available on its own; enabling normal practice
+submissions or public heuristic comparisons adds reading permission
+automatically. Existing tokens keep their original permissions.
+
+- `get_practice_problem`: pass the ID from the problem URL. Only public
+  problems outside ongoing or scheduled contests are available. Use
+  `nextSampleOffset` for more samples, or the problem page if an oversized text
+  field is returned as `null`.
+- `submit_practice`: pass `problemId`, `language`, and `sourceCode`. It
+  queues a real standard judge submission, not a sample run. Use
+  `get_practice_submission` with the returned ID to read the verdict. Case
+  names, inputs, outputs and internal diagnostics are not returned.
+  Interactive, heuristic, contest and virtual-contest submission are excluded.
+- `compare_heuristic`: pass `problemId`, `baseline`, `candidate` and up to
+  five distinct `sampleIndices` from `get_practice_problem` (the first five
+  are used if omitted). This runs only the published sample input/output pairs
+  and uses one pinned scorer revision. Samples must total at most 64 KiB and
+  numeric comparison requires a dedicated bubblewrap worker. Neither hidden
+  provisional cases nor system cases are run. Interactive and grid-game
+  problems are excluded.
+
+Comparisons never create normal submissions or change rankings. For heuristic
+comparisons, `averagePairedDelta` uses samples valid for both versions.
+Per-sample `outcome` accounts for maximize/minimize and invalid solutions.
+Do not compare separate average scores without also checking valid sample counts.
+
+For either comparison or a normal practice submission, reuse the same
+optional `requestKey` to recover from a lost response. Reusing it for
+different code in the same tool is rejected. Run status tools return the
+result when judging completes.
+
 ## HTTP and deployment
 
 The bearer API at `/api/agent/v1/delivery` uses:
@@ -101,16 +165,22 @@ The bearer API at `/api/agent/v1/delivery` uses:
 - `POST /drafts/:id/submit` with `sourceDigest` (optional submission scope;
   only drafts created by that token).
 
-All other agent operations are browser-session and same-origin only. The
+The additional tools use `POST /api/agent/v1/tools/<tool-name>` with their
+documented JSON arguments. Set the `Idempotency-Key` header on
+`compare_delivery`, `submit_practice`, and `compare_heuristic`.
+
+Token management and browser draft approval remain browser-session and
+same-origin only. The
 proxy forwards only these exact method/path combinations to the bearer
 handlers. It never treats a bearer token as a site session. The API does not
-expose opponent source, hidden cases, administrative actions, or ordinary
-problem submissions. Trials share the existing per-user and global queue
+expose opponent source, hidden cases, administrative actions, or contest
+submissions. Trials share the existing per-user and global queue
 limits and isolated workers; additional tokens do not increase those limits.
 
 After applying the existing Delivery Duel schema, apply
 `npm run db:delivery:agent` as the application database owner. It adds the
 three integration tables without modifying existing matches or standings.
+Run `npm run db:agent-tools` to add the comparison and version-baseline table.
 Rebuild the Prisma client and app, then set `DELIVERY_AGENT_ENABLED=1` on the
 web process. The integration also requires `DELIVERY_ARENA_ENABLED=1` and the
 existing isolated worker. Production schema changes require reviewed rollout.

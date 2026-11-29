@@ -8,6 +8,7 @@ import {
   parseDeliveryBotName, parseDeliveryBotSource, registerDeliveryBotLocked, withDeliveryLock,
 } from "./delivery-store";
 import { isActiveAgentOwner } from "./store";
+import { publishedDeliveryStanding, recordDeliveryStandingBaseline } from "./delivery-agent-reports";
 
 const TOKEN_PREFIX = "ojp_agent_v1_";
 const TOKEN_TTL_MS = 30 * 24 * 3600_000;
@@ -17,7 +18,8 @@ export const deliveryAgentEnabled = () => deliveryEnabled() && process.env.DELIV
 export function assertDeliveryAgentEnabled() {
   if (!deliveryAgentEnabled()) throw new DeliveryError("Agent integration is disabled", 404);
 }
-export type AgentScope = "delivery:read" | "delivery:trial" | "delivery:prepare" | "delivery:submit";
+export type AgentScope = "delivery:read" | "delivery:trial" | "delivery:prepare" | "delivery:submit" |
+  "practice:read" | "practice:submit" | "practice:compare";
 const BASIC_SCOPES: AgentScope[] = ["delivery:read", "delivery:trial"];
 const tokenFields = { id: true, label: true, scopes: true, createdAt: true, expiresAt: true, revokedAt: true } as const;
 
@@ -33,15 +35,20 @@ async function requireActiveOwner(ownerId: string, db?: Prisma.TransactionClient
   if (!await isActiveAgentOwner(ownerId, db)) throw new DeliveryError("User account is not active", 403);
 }
 
-export async function createAgentAccessToken(ownerId: string, label: unknown, allowDrafts: unknown, allowSubmit: unknown = false) {
+export async function createAgentAccessToken(ownerId: string, label: unknown, allowDrafts: unknown, allowSubmit: unknown = false,
+  practiceSubmit: unknown = false, practiceCompare: unknown = false, practiceRead: unknown = false) {
   assertDeliveryAgentEnabled();
   if (typeof label !== "string" || !label.trim() || label.length > 40 || !isWellFormedText(label) ||
       Array.from(label).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
-      typeof allowDrafts !== "boolean" || typeof allowSubmit !== "boolean")
+      typeof allowDrafts !== "boolean" || typeof allowSubmit !== "boolean" ||
+      typeof practiceSubmit !== "boolean" || typeof practiceCompare !== "boolean" || typeof practiceRead !== "boolean")
     throw new DeliveryError("Invalid agent token settings");
   const scopes: AgentScope[] = [...BASIC_SCOPES];
   if (allowDrafts || allowSubmit) scopes.push("delivery:prepare");
   if (allowSubmit) scopes.push("delivery:submit");
+  if (practiceRead || practiceSubmit || practiceCompare) scopes.push("practice:read");
+  if (practiceSubmit) scopes.push("practice:submit");
+  if (practiceCompare) scopes.push("practice:compare");
   await requireActiveOwner(ownerId);
   return withDeliveryLock(async tx => {
     const now = new Date();
@@ -72,7 +79,7 @@ export async function revokeAgentAccessToken(ownerId: string, id: string) {
   });
 }
 
-type AgentPrincipal = Pick<AgentAccessToken, "id" | "ownerId" | "scopes" | "expiresAt" | "revokedAt">;
+export type AgentPrincipal = Pick<AgentAccessToken, "id" | "ownerId" | "scopes" | "expiresAt" | "revokedAt">;
 const principalFields = { id: true, ownerId: true, scopes: true, expiresAt: true, revokedAt: true } as const;
 
 function checkToken(token: AgentPrincipal | null, scope: AgentScope): AgentPrincipal {
@@ -94,6 +101,11 @@ export async function requireDeliveryAgent(request: Request, scope: AgentScope) 
 
 async function checkTokenLocked(tx: Prisma.TransactionClient, tokenId: string, ownerId: string, scope: AgentScope) {
   return checkToken(await tx.agentAccessToken.findFirst({ where: { id: tokenId, ownerId }, select: principalFields }), scope);
+}
+
+export async function recheckAgentMutation(tx: Prisma.TransactionClient, principal: AgentPrincipal, scope: AgentScope) {
+  await requireActiveOwner(principal.ownerId, tx);
+  await checkTokenLocked(tx, principal.id, principal.ownerId, scope);
 }
 
 export async function enqueueAgentDeliveryTrial(principal: AgentPrincipal, body: unknown, requestKey: string) {
@@ -195,7 +207,9 @@ async function applyAgentDeliveryDraft(ownerId: string, id: string, digest: unkn
     if ((current?.id ?? null) !== draft.baselineVersionId) throw new DeliveryError("The registered bot changed after this draft was prepared", 409);
     const source = parseDeliveryBotSource(draft);
     if (deliverySourceDigest(source) !== draft.sourceDigest) throw new DeliveryError("The reviewed code digest does not match", 409);
+    const baseline = await publishedDeliveryStanding(ownerId, tx);
     const version = await registerDeliveryBotLocked(tx, ownerId, draft.name, source);
+    if (version.id !== current?.id) await recordDeliveryStandingBaseline(tx, ownerId, version.id, baseline);
     await tx.agentDeliveryDraft.update({ where: { id }, data: { appliedVersionId: version.id, appliedAt: new Date(), sourceCode: null } });
     return { versionId: version.id };
   });
