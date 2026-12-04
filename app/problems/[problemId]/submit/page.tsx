@@ -60,7 +60,7 @@ export default async function SubmitPage({ params, searchParams }: SubmitPagePro
 
       <section className="panel">
         <SubmissionForm
-          gameConfig={problem.heuristic?.game?problem.heuristic:undefined}
+          gameConfig={problem.heuristic?.game || problem.heuristic?.simulation ? problem.heuristic : undefined}
           sampleInput={problem.sampleCases[0]?.input??""}
           interactive={problem.judgeType === "interactive"}
           problemId={problem.id}

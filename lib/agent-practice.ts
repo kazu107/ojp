@@ -32,7 +32,7 @@ export async function readAgentPracticeProblem(problemId: string, sampleOffset: 
       input: bounded(p.inputDescription), output: bounded(p.outputDescription) },
     timeLimitMs: p.timeLimitMs, memoryLimitMb: p.memoryLimitMb, languages: SUBMISSION_LANGUAGES,
     kind: p.heuristic ? "heuristic" : p.judgeType === "interactive" ? "interactive" : "batch",
-    canComparePublicSamples: Boolean(p.heuristic && !p.heuristic.game && p.judgeType !== "interactive"),
+    canComparePublicSamples: Boolean(p.heuristic && !p.heuristic.game && !p.heuristic.simulation && p.judgeType !== "interactive"),
     canSubmitAsPractice: !p.heuristic && p.judgeType !== "interactive",
     samples: samples.slice(sampleOffset, sampleOffset + MAX_AGENT_HEURISTIC_SAMPLES).map((s, i) => ({
       sampleIndex: sampleOffset + i + 1, name: s.name.slice(0, 200), description: (s.description ?? "").slice(0, 1000),
@@ -66,7 +66,7 @@ export async function queueAgentHeuristicComparison(ownerId: string, problemId: 
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('ojp-agent-heuristic-practice-v1'))::text`;
     await authorize(tx);
     const p = await getPublicAgentPracticeProblem(problemId);
-    if (!p.heuristic || p.heuristic.game || p.judgeType === "interactive")
+    if (!p.heuristic || p.heuristic.game || p.heuristic.simulation || p.judgeType === "interactive")
       throw new DeliveryError("This problem does not support public numeric comparison");
     const existing = await tx.packageJob.findUnique({ where: { id }, select: { requestedBy: true, previousRef: true } });
     if (existing) {

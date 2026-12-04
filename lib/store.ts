@@ -3261,7 +3261,7 @@ export async function createProblemPackagePreviewJob(input: {
   return job;
 }
 
-export async function createGridGamePreviewJob(input:{problem:Problem;input:unknown;language:Language;sourceCode:string}):Promise<PackageJobRecord> {
+export async function createGamePreviewJob(input:{problem:Problem;input:unknown;language:Language;sourceCode:string}):Promise<PackageJobRecord> {
   const actor=await getCurrentUser();assertActiveUser(actor);
   if(process.env.GAME_EXECUTION_ENABLED!=="1")throw new HttpError("Game execution requires an enabled isolated game worker",503);
   let payload:ReturnType<typeof gamePreviewPayload>;
@@ -3648,7 +3648,8 @@ async function createSubmissionForUser(input: CreateSubmissionInput, currentUser
   if (usesPinnedJudge && !(heuristicContest?.revisions as Record<string,string>|undefined)?.[problem.id])
     throw new HttpError("Pinned contest revision unavailable", 409);
   const pinnedContestId=(heuristicContest?.revisions as Record<string,string>|undefined)?.[problem.id];
-  const targetGame=pinnedContestId?(await revisionById(problem.id,pinnedContestId))?.problem.heuristic?.game:problem.heuristic?.game;
+  const target = pinnedContestId ? (await revisionById(problem.id, pinnedContestId))?.problem.heuristic : problem.heuristic;
+  const targetGame = target?.game || target?.simulation;
   if(targetGame&&(input.sourceCode.includes("\0")||!isWellFormedText(input.sourceCode)))throw new HttpError("Source code must be valid text without NUL characters",400);
   if(targetGame&&process.env.GAME_EXECUTION_ENABLED!=="1")throw new HttpError("Game execution requires an enabled isolated game worker",503);
   const revision=pinnedContestId ? {id:pinnedContestId} : await recordCurrentProblemRevision(problem,currentUser.id,"submission");

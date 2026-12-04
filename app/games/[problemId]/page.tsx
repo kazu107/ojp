@@ -12,6 +12,7 @@ import { SubmissionForm } from "@/components/submission-form";
 import { HeuristicVisualizer } from "@/components/heuristic-visualizer";
 import { MarkdownBlock } from "@/components/markdown-block";
 import { ProblemResultLinks } from "@/components/problem-result-links";
+import { MatchmakingComparison } from "@/components/matchmaking-player";
 
 export const dynamic = "force-dynamic";
 export default async function GamePage({
@@ -33,18 +34,19 @@ export default async function GamePage({
     const fixed = await loadHeuristicContestProblem(contestId, problemId);
     if (fixed) problem = fixed.problem;
   } else problem = await loadPublicBoardSamples(problem);
-  if (!problem.heuristic?.game || !problem.heuristic.board) notFound();
+  const config = problem.heuristic;
+  if (!config || (!config.simulation && (!config.game || !config.board))) notFound();
   const query = contestId ? `?contestId=${encodeURIComponent(contestId)}` : "";
   return (
     <div className="page">
       <section className="page-head">
         <div>
           <h1 className="page-title">{problem.title}</h1>
-          <p className="page-subtitle">
+          {!config.simulation ? <p className="page-subtitle">
             {t(
               "Test runs use only the board you provide. Official submissions are judged separately on the fixed problem revision.",
             )}
-          </p>
+          </p> : null}
         </div>
         <div className="button-row">
           <ProblemResultLinks problemId={problem.id} contestId={contestId} heuristic />
@@ -65,7 +67,7 @@ export default async function GamePage({
             key={problem.id}
             problemId={problem.id}
             contestId={contestId ?? null}
-            gameConfig={problem.heuristic}
+            gameConfig={config}
             sampleInput={problem.sampleCases[0]?.input ?? ""}
           />
         </section>
@@ -78,6 +80,7 @@ export default async function GamePage({
           >
             {t("Sign in")}
           </Link>
+          {config.simulation ? <MatchmakingComparison preset="tutorial" /> : null}
         </section>
       )}
       <details className="panel stack">
@@ -86,12 +89,12 @@ export default async function GamePage({
         <MarkdownBlock text={problem.inputDescription} />
         <MarkdownBlock text={problem.outputDescription} />
       </details>
-      <HeuristicVisualizer
-        config={problem.heuristic}
+      {config.game ? <HeuristicVisualizer
+        config={config}
         kind="board"
         sampleInput={problem.sampleCases[0]?.input ?? ""}
         sampleOutput={problem.sampleCases[0]?.output ?? ""}
-      />
+      /> : null}
     </div>
   );
 }

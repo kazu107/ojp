@@ -70,6 +70,9 @@ export default async function ProblemDetailPage({ params, searchParams }: Proble
           <Link href={`/problems/${problem.id}/submit${contextQuery}`} className="button">
             {t("提出する")}</Link>
           <ProblemResultLinks problemId={problem.id} contestId={contestId} virtualParticipationId={virtualParticipationId} heuristic={!!problem.heuristic} />
+          {problem.heuristic?.simulation ? <Link href={`/games/${problem.id}${contextQuery}`} className="button button-secondary">
+            {t("Open game")}
+          </Link> : null}
           <Link href={`/problems/${problem.id}/explanation${contextQuery}`} className="button button-secondary">
             {t("解説")}</Link>
           {canEditProblem ? (
@@ -138,7 +141,7 @@ export default async function ProblemDetailPage({ params, searchParams }: Proble
         <h2 className="panel-title">{t("Submit")}</h2>
         {me ? (
           <>
-            <SubmissionForm gameConfig={problem.heuristic?.game?problem.heuristic:undefined} sampleInput={problem.sampleCases[0]?.input??""} interactive={problem.judgeType === "interactive"} problemId={problem.id} contestId={contestId ?? null} virtualParticipationId={virtualParticipationId ?? null}/>
+            <SubmissionForm gameConfig={problem.heuristic?.game || problem.heuristic?.simulation ? problem.heuristic : undefined} sampleInput={problem.sampleCases[0]?.input??""} interactive={problem.judgeType === "interactive"} problemId={problem.id} contestId={contestId ?? null} virtualParticipationId={virtualParticipationId ?? null}/>
           </>
         ) : (
           <>

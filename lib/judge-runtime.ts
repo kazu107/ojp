@@ -4,6 +4,8 @@ import { absoluteScore, parseScorerResult } from "./heuristic-score";
 import { runInteractiveCase } from "./judge-interactive";
 import {parseHeuristicConfig,validateHeuristicGroups,type HeuristicConfig} from "./heuristic-config";
 import { assertGameExecutionAllowed, runGridGameCase } from "./grid-game-runtime";
+import { runMatchmakingCase } from "./matchmaking-runtime";
+import { MATCHMAKING_INPUT_BYTES } from "./matchmaking-game";
 import { mkdir, mkdtemp, writeFile, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -674,7 +676,7 @@ export async function executePackageJudge(input: {
     packageMeta.heuristic=parseHeuristicConfig(input.heuristicOverride);
     validateHeuristicGroups(packageMeta.heuristic,packageMeta.groups.map(group=>group.name));
   }
-  if (packageMeta.heuristic?.game) assertGameExecutionAllowed();
+  if (packageMeta.heuristic?.game || packageMeta.heuristic?.simulation) assertGameExecutionAllowed();
   if (packageMeta.checkerType === "heuristic" && !packageMeta.heuristic) throw new Error("Heuristic configuration is required");
   if (packageMeta.heuristic) {
     packageMeta.groups = packageMeta.groups.filter(group => packageMeta.heuristic!.finalGroups.includes(group.name) === (input.phase === "system"));
@@ -737,7 +739,7 @@ export async function executePackageJudge(input: {
 
     let checkerRuntime: CommandTemplate | null = null;
     let checkerWorkspace: string | null = null;
-    if (packageMeta.checkerType !== "exact" && !packageMeta.heuristic?.game) {
+    if (packageMeta.checkerType !== "exact" && !packageMeta.heuristic?.game && !packageMeta.heuristic?.simulation) {
       if (!packageMeta.checkerLanguage || !packageMeta.checkerSourceCode) {
         return {
           status: "internal_error",
@@ -866,6 +868,13 @@ export async function executePackageJudge(input: {
           const gridGame = packageMeta.heuristic?.game && packageMeta.heuristic.board
             ? await runGridGameCase({ ...runtimeTemplate, args: [...runtimeTemplate.args, ...(input.language === "brainfuck" ? ["--interactive"] : [])], cwd: submissionWorkspace, board: packageMeta.heuristic.board, game: packageMeta.heuristic.game, input: await readFile(testCaseFiles.inputPath, "utf8"), timeLimitMs: input.timeLimitMs, memoryLimitMb: input.memoryLimitMb })
             : null;
+          if (packageMeta.heuristic?.simulation && (await stat(testCaseFiles.inputPath)).size > MATCHMAKING_INPUT_BYTES)
+            throw new Error("Matchmaking case exceeds the input size limit");
+          const matchmaking = packageMeta.heuristic?.simulation
+            ? await runMatchmakingCase({ ...runtimeTemplate, args: [...runtimeTemplate.args, ...(input.language === "brainfuck" ? ["--interactive"] : [])],
+                cwd: submissionWorkspace, input: await readFile(testCaseFiles.inputPath, "utf8"),
+                timeLimitMs: input.timeLimitMs, memoryLimitMb: input.memoryLimitMb })
+            : null;
           const interaction = packageMeta.checkerType === "interactive" && checkerRuntime && checkerWorkspace
             ? await runInteractiveCase({
                 contestant: { ...runtimeTemplate, args: [...runtimeTemplate.args, ...(input.language === "brainfuck" ? ["--interactive"] : [])], cwd: submissionWorkspace },
@@ -877,7 +886,7 @@ export async function executePackageJudge(input: {
                 logLimitBytes: remainingLogBytes,
               })
             : null;
-          const executed = gridGame ?? interaction ?? await runWithFallback(runtimeTemplate, {
+          const executed = gridGame ?? matchmaking ?? interaction ?? await runWithFallback(runtimeTemplate, {
             cwd: submissionWorkspace,
             stdin: "",
             stdinFilePath: testCaseFiles.inputPath,
@@ -901,6 +910,10 @@ export async function executePackageJudge(input: {
             message = gridGame.message;
             rawScore = gridGame.rawScore;
             scorerDiagnostic = (gridGame.message + (runResult.stderr ? "\n" + runResult.stderr.slice(0, 3900) : "")).replace(/\0/g,"\uFFFD");
+          } else if (matchmaking) {
+            verdict = matchmaking.verdict;
+            message = matchmaking.message;
+            rawScore = matchmaking.rawScore;
           } else if (interaction) {
             verdict = interaction.verdict;
             message = interaction.message;
@@ -980,6 +993,7 @@ export async function executePackageJudge(input: {
             message,
             ...(packageMeta.heuristic ? { rawScore, scorerDiagnostic } : {}),
             ...(gridGame && input.includeBoardReplay ? { boardReplay: gridGame.replay } : {}),
+            ...(matchmaking && input.includeBoardReplay ? { matchmakingReplay: matchmaking.replay } : {}),
             ...(interaction ? { interactionLog: interaction.interactionLog } : {}),
           };
           remainingLogBytes = Math.max(0, remainingLogBytes - Buffer.byteLength(interaction?.interactionLog ?? ""));

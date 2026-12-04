@@ -6,7 +6,7 @@ import {
   getCurrentUser,
   getProblemForViewer,
   getProblemForContestViewer,
-  createGridGamePreviewJob,
+  createGamePreviewJob,
   HttpError,
 } from "@/lib/store";
 
@@ -44,9 +44,9 @@ export async function POST(
       );
       if (pinned) problem = pinned.problem;
     }
-    if (!problem.heuristic?.game)
+    if (!problem.heuristic?.game && !problem.heuristic?.simulation)
       throw new HttpError("This problem is not a grid game", 400);
-    const job = await createGridGamePreviewJob({
+    const job = await createGamePreviewJob({
       problem,
       input: body.input,
       language: body.language,

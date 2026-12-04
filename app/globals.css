@@ -597,6 +597,34 @@ a {
   color: var(--text-soft);
 }
 
+.matchmaking-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+}
+
+.matchmaking-plot {
+  width: 100%;
+  border-radius: 0.7rem;
+  background: var(--surface-input);
+}
+
+.matchmaking-plot text { fill: var(--text-soft); font-size: 12px; }
+.matchmaking-axis { stroke: var(--text-soft); stroke-opacity: 0.22; }
+.matchmaking-waiting { fill: #61c4f5; }
+.matchmaking-matched { fill: #70ddb7; }
+.matchmaking-pair { stroke: #70ddb7; stroke-width: 2; }
+.matchmaking-expired { stroke: #ff9292; stroke-width: 2; }
+.matchmaking-scrubber { flex: 1 1 12rem; }
+
+.matchmaking-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.matchmaking-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+
 .input,
 .textarea,
 .select {

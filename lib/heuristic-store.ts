@@ -287,7 +287,7 @@ export async function workOneHeuristicRun(): Promise<boolean> {
               data: {
                 status,
                 judgeStartedAt: new Date(run.createdAt),
-                judgeEnvironmentVersion: config.game ? "grid-game-v1" : "heuristic-v1",
+                judgeEnvironmentVersion: config.simulation ?? (config.game ? "grid-game-v1" : "heuristic-v1"),
               },
             });
         });
@@ -349,7 +349,7 @@ export async function workOneHeuristicRun(): Promise<boolean> {
             totalTimeMs: judged.totalTimeMs,
             peakMemoryKb: judged.peakMemoryKb,
             judgedAt: new Date(),
-            judgeEnvironmentVersion: config.game ? "grid-game-v1" : "heuristic-v1",
+            judgeEnvironmentVersion: config.simulation ?? (config.game ? "grid-game-v1" : "heuristic-v1"),
           },
         });
       }

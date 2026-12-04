@@ -13,7 +13,7 @@ export default async function GamesPage() {
   const { t } = await getI18n(),
     user = await getOptionalCurrentUser();
   const games = listProblemsForListView(user?.id ?? "guest").filter(
-    (p) => p.heuristic?.game,
+    (p) => p.heuristic?.game || p.heuristic?.simulation,
   );
   const showDelivery = deliveryEnabled();
   return (
@@ -23,7 +23,7 @@ export default async function GamesPage() {
           <h1 className="page-title">{t("Games")}</h1>
           <p className="page-subtitle">
             {t(
-              "Control a robot with code, inspect its replay, and improve your score.",
+              "Play games with code, inspect replays, and improve your score.",
             )}
           </p>
         </div>
@@ -47,7 +47,8 @@ export default async function GamesPage() {
               <SiteIcon name="games" />
               <span>
                 {t(
-                  problem.heuristic!.game!.objective === "maze"
+                  problem.heuristic?.simulation ? "Matchmaking simulator" :
+                  problem.heuristic?.game?.objective === "maze"
                     ? "Maze robot"
                     : "Treasure collector",
                 )}
@@ -56,7 +57,8 @@ export default async function GamesPage() {
             <h2 className="panel-title">{problem.title}</h2>
             <p className="text-soft">
               {t(
-                problem.heuristic!.game!.protocol === "turns"
+                  problem.heuristic?.simulation ? "Single-player queue management" :
+                  problem.heuristic?.game?.protocol === "turns"
                   ? "One action per observation"
                   : "Output all actions",
               )}

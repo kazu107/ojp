@@ -122,6 +122,7 @@ export interface Contest {
 
 export interface SubmissionTestResult {
   boardReplay?: import("./board-visualization").BoardReplay;
+  matchmakingReplay?: import("./matchmaking-game").MatchmakingReplay;
   rawScore?: string | null;
   scorerDiagnostic?: string;
   interactionLog?: string;

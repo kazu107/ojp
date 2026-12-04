@@ -48,7 +48,7 @@ export async function runPublicHeuristicComparison(problemId: string | null, raw
   const payload = raw as AgentHeuristicPayload;
   const revision = await revisionById(problemId, payload.revisionId);
   const config = revision?.problem.heuristic;
-  if (!revision || revision.problem.visibility !== "public" || !config || config.game ||
+  if (!revision || revision.problem.visibility !== "public" || !config || config.game || config.simulation ||
       revision.problem.judgeType === "interactive") throw new Error("Public numeric practice is unavailable");
   const stored = revision.storageRef ? await createLazyProblemPackageSourceFromStorageRef({
     ref: revision.storageRef, fileName: "practice.zip",

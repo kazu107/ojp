@@ -5,6 +5,8 @@ import { parseBoardReplay, type BoardReplay } from "@/lib/board-visualization";
 import type { Language } from "@/lib/types";
 import { BoardPlayer } from "./board-visualizer";
 import { useI18n } from "./i18n-provider";
+import { MATCHMAKING_PRESETS, type MatchmakingReplay } from "@/lib/matchmaking-game";
+import { MatchmakingComparison } from "./matchmaking-player";
 
 interface PreviewJob {
   id: string;
@@ -13,6 +15,7 @@ interface PreviewJob {
   result?: {
     testResults: Array<{
       boardReplay?: BoardReplay;
+      matchmakingReplay?: MatchmakingReplay;
       scorerDiagnostic?: string;
       message?: string;
     }>;
@@ -44,7 +47,8 @@ export function GamePreview({
       mounted = false;
     };
   }, []);
-  const [input, setInput] = useState(sampleInput.slice(0, 8193)),
+  const matchmaking = Boolean(config.simulation);
+  const [input, setInput] = useState(matchmaking ? "tutorial" : sampleInput.slice(0, 8193)),
     [job, setJob] = useState<PreviewJob | null>(null),
     [error, setError] = useState(""),
     [creating, setCreating] = useState(false),
@@ -93,6 +97,7 @@ export function GamePreview({
   const replay = job?.result?.testResults.find(
     (result) => result.boardReplay,
   )?.boardReplay;
+  const matchmakingReplay = lastInput === input ? job?.result?.testResults[0]?.matchmakingReplay : undefined;
   const initial = useMemo(() => {
     try {
       return config.board ? parseBoardReplay(input, "", config.board) : null;
@@ -116,12 +121,17 @@ export function GamePreview({
     <section className="game-preview stack">
       <div>
         <h3 className="panel-title">{t("Game test run")}</h3>
-        <p className="panel-subtitle">
+        {!matchmaking ? <p className="panel-subtitle">
           {t(
             "Run your code on a public sample or your own board. Test runs never count toward standings or learning completion.",
           )}
-        </p>
+        </p> : null}
       </div>
+      {matchmaking ? <label className="field">{t("Public matchmaking scenario")}
+        <select value={input} onChange={event => setInput(event.target.value)}>
+          {MATCHMAKING_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{t(preset.label)}</option>)}
+        </select>
+      </label> : null}
       <div className="button-row">
         <button
           className="button button-primary"
@@ -173,8 +183,9 @@ export function GamePreview({
           </span>
         ) : null}
       </div>
-      {boardView}
-      <details>
+      {matchmaking ? <MatchmakingComparison key={input + ":" + (matchmakingReplay ? jobId : "")}
+        preset={input} replay={matchmakingReplay} /> : boardView}
+      {!matchmaking ? <details>
         <summary>{t("Board input")}</summary>
         <label className="field">
           {t("Public sample or own board")}
@@ -185,12 +196,13 @@ export function GamePreview({
             onChange={(e) => setInput(e.target.value)}
           />
         </label>
-      </details>
+      </details> : null}
       {lastCode &&
       (lastCode !== language + ":" + sourceCode || lastInput !== input) ? (
         <p className="text-soft">
           {t(
-            "The code or board changed after this test run. Run again to refresh the replay.",
+            matchmaking ? "The code or scenario changed. Run again to refresh the replay." :
+              "The code or board changed after this test run. Run again to refresh the replay.",
           )}
         </p>
       ) : null}

@@ -2,6 +2,7 @@ import { isSubmissionLanguage } from "./languages";
 import { parseHeuristicConfig, type HeuristicConfig } from "./heuristic-config";
 import { GridGame, isWellFormedText } from "./board-visualization";
 import type { ProblemPackageExtracted } from "./problem-package";
+import { parseMatchmakingSchedule, publicMatchmakingSchedule } from "./matchmaking-game";
 
 export function allowsGamePreviewOrigin(
   origin: string | null,
@@ -20,7 +21,7 @@ export function allowsGamePreviewOrigin(
 }
 
 export interface GamePreviewPayload {
-  provider: "grid-game-preview-v1";
+  provider: "grid-game-preview-v1" | "matchmaking-preview-v1";
   config: HeuristicConfig;
   input: string;
 }
@@ -28,7 +29,7 @@ export function isGamePreviewPayload(raw: unknown): raw is GamePreviewPayload {
   return (
     !!raw &&
     typeof raw === "object" &&
-    (raw as { provider?: unknown }).provider === "grid-game-preview-v1"
+    ["grid-game-preview-v1", "matchmaking-preview-v1"].includes((raw as { provider?: string }).provider ?? "")
   );
 }
 export function gamePreviewPayload(
@@ -36,6 +37,8 @@ export function gamePreviewPayload(
   input: unknown,
 ): GamePreviewPayload {
   const parsed = parseHeuristicConfig(config);
+  if (parsed.simulation) return { provider: "matchmaking-preview-v1", config: { ...parsed, seeds: {}, finalGroups: [] },
+    input: JSON.stringify(publicMatchmakingSchedule(input)) };
   if (!parsed.game || !parsed.board)
     throw new Error("This problem is not a grid game");
   if (
@@ -53,7 +56,11 @@ export function gamePreviewPayload(
 export function gamePreviewPackage(
   payload: GamePreviewPayload,
 ): ProblemPackageExtracted {
-  const safe = gamePreviewPayload(payload.config, payload.input);
+  const config = parseHeuristicConfig(payload.config);
+  const safe = payload.provider === "matchmaking-preview-v1" && config.simulation
+    ? { ...payload, config: { ...config, seeds: {}, finalGroups: [] },
+        input: JSON.stringify(parseMatchmakingSchedule(payload.input)) }
+    : gamePreviewPayload(config, payload.input);
   const base = {
     scoringType: "heuristic" as const,
     checkerType: "heuristic" as const,
@@ -63,7 +70,7 @@ export function gamePreviewPackage(
   };
   return {
     ...base,
-    checkerSourceCode: "// Built-in grid game referee",
+    checkerSourceCode: "// Built-in game referee",
     samples: [],
     groups: [
       {
