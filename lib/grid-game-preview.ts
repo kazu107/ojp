@@ -38,7 +38,7 @@ export function gamePreviewPayload(
 ): GamePreviewPayload {
   const parsed = parseHeuristicConfig(config);
   if (parsed.simulation) return { provider: "matchmaking-preview-v1", config: { ...parsed, seeds: {}, finalGroups: [] },
-    input: JSON.stringify(publicMatchmakingSchedule(input)) };
+    input: JSON.stringify(publicMatchmakingSchedule(input, parsed.simulation)) };
   if (!parsed.game || !parsed.board)
     throw new Error("This problem is not a grid game");
   if (
@@ -59,7 +59,7 @@ export function gamePreviewPackage(
   const config = parseHeuristicConfig(payload.config);
   const safe = payload.provider === "matchmaking-preview-v1" && config.simulation
     ? { ...payload, config: { ...config, seeds: {}, finalGroups: [] },
-        input: JSON.stringify(parseMatchmakingSchedule(payload.input)) }
+        input: JSON.stringify(parseMatchmakingSchedule(payload.input, config.simulation)) }
     : gamePreviewPayload(config, payload.input);
   const base = {
     scoringType: "heuristic" as const,

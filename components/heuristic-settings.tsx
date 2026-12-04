@@ -60,7 +60,7 @@ export function HeuristicSettings({
             <select
               className="select"
               value={config[key]}
-              disabled={key === "direction" && !!config.game}
+              disabled={Boolean(config.simulation) || (key === "direction" && !!config.game)}
               onChange={(e) => onChange({ ...config, [key]: e.target.value, ...(key === "visualizer" ? {board:e.target.value==="board"?(config.board??structuredClone(DEFAULT_BOARD_CONFIG)):config.board,game:e.target.value==="board"?config.game:undefined}: {}) })}
             >
               {options.map((option) => (

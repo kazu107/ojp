@@ -5,7 +5,7 @@ import { parseBoardReplay, type BoardReplay } from "@/lib/board-visualization";
 import type { Language } from "@/lib/types";
 import { BoardPlayer } from "./board-visualizer";
 import { useI18n } from "./i18n-provider";
-import { MATCHMAKING_PRESETS, type MatchmakingReplay } from "@/lib/matchmaking-game";
+import { MATCHMAKING_PRESETS, TEAM_MATCHMAKING_MODE, type MatchmakingReplay } from "@/lib/matchmaking-game";
 import { MatchmakingComparison } from "./matchmaking-player";
 
 interface PreviewJob {
@@ -129,7 +129,9 @@ export function GamePreview({
       </div>
       {matchmaking ? <label className="field">{t("Public matchmaking scenario")}
         <select value={input} onChange={event => setInput(event.target.value)}>
-          {MATCHMAKING_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{t(preset.label)}</option>)}
+          {MATCHMAKING_PRESETS.map(preset => <option key={preset.id} value={preset.id}>
+            {t(config.simulation === TEAM_MATCHMAKING_MODE && preset.id === "uneven" ? "Role shortage" : preset.label)}
+          </option>)}
         </select>
       </label> : null}
       <div className="button-row">
@@ -174,7 +176,7 @@ export function GamePreview({
           {t(
             creating || (!!job && !finished && !error)
               ? "Running game..."
-              : "Run public game",
+              : config.simulation === TEAM_MATCHMAKING_MODE ? "Run this scenario" : "Run public game",
           )}
         </button>
         {job && !finished ? (
@@ -184,7 +186,7 @@ export function GamePreview({
         ) : null}
       </div>
       {matchmaking ? <MatchmakingComparison key={input + ":" + (matchmakingReplay ? jobId : "")}
-        preset={input} replay={matchmakingReplay} /> : boardView}
+        preset={input} replay={matchmakingReplay} mode={config.simulation} /> : boardView}
       {!matchmaking ? <details>
         <summary>{t("Board input")}</summary>
         <label className="field">

@@ -5,7 +5,7 @@ import { runInteractiveCase } from "./judge-interactive";
 import {parseHeuristicConfig,validateHeuristicGroups,type HeuristicConfig} from "./heuristic-config";
 import { assertGameExecutionAllowed, runGridGameCase } from "./grid-game-runtime";
 import { runMatchmakingCase } from "./matchmaking-runtime";
-import { MATCHMAKING_INPUT_BYTES } from "./matchmaking-game";
+import { matchmakingInputLimit } from "./matchmaking-game";
 import { mkdir, mkdtemp, writeFile, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -868,12 +868,13 @@ export async function executePackageJudge(input: {
           const gridGame = packageMeta.heuristic?.game && packageMeta.heuristic.board
             ? await runGridGameCase({ ...runtimeTemplate, args: [...runtimeTemplate.args, ...(input.language === "brainfuck" ? ["--interactive"] : [])], cwd: submissionWorkspace, board: packageMeta.heuristic.board, game: packageMeta.heuristic.game, input: await readFile(testCaseFiles.inputPath, "utf8"), timeLimitMs: input.timeLimitMs, memoryLimitMb: input.memoryLimitMb })
             : null;
-          if (packageMeta.heuristic?.simulation && (await stat(testCaseFiles.inputPath)).size > MATCHMAKING_INPUT_BYTES)
+          const simulation = packageMeta.heuristic?.simulation;
+          if (simulation && (await stat(testCaseFiles.inputPath)).size > matchmakingInputLimit(simulation))
             throw new Error("Matchmaking case exceeds the input size limit");
-          const matchmaking = packageMeta.heuristic?.simulation
+          const matchmaking = simulation
             ? await runMatchmakingCase({ ...runtimeTemplate, args: [...runtimeTemplate.args, ...(input.language === "brainfuck" ? ["--interactive"] : [])],
                 cwd: submissionWorkspace, input: await readFile(testCaseFiles.inputPath, "utf8"),
-                timeLimitMs: input.timeLimitMs, memoryLimitMb: input.memoryLimitMb })
+                timeLimitMs: input.timeLimitMs, memoryLimitMb: input.memoryLimitMb, mode: simulation })
             : null;
           const interaction = packageMeta.checkerType === "interactive" && checkerRuntime && checkerWorkspace
             ? await runInteractiveCase({

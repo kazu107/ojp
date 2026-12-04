@@ -6,9 +6,10 @@ import { test } from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { encode } from "next-auth/jwt";
 import { createMatchmakingProblem } from "../lib/matchmaking-problem";
-import { MATCHMAKING_PYTHON_STARTER } from "../lib/matchmaking-templates";
+import { MATCHMAKING_PYTHON_STARTER, TEAM_MATCHMAKING_PYTHON_STARTER } from "../lib/matchmaking-templates";
+import { MATCHMAKING_MODE, TEAM_MATCHMAKING_MODE } from "../lib/matchmaking-game";
 
-test("matchmaking: public replay and six private scored cases on the isolated worker", {
+for (const mode of [MATCHMAKING_MODE, TEAM_MATCHMAKING_MODE] as const) test(mode + ": public replay and six private scored cases on the isolated worker", {
   skip: !process.env.GAME_TEST_ORIGIN, timeout: 120000,
 }, async () => {
   const origin = process.env.GAME_TEST_ORIGIN!;
@@ -25,6 +26,8 @@ test("matchmaking: public replay and six private scored cases on the isolated wo
       token: { sub: login, oauthProvider: "github", oauthAccountId: login, oauthLogin: login, oauthName: login } });
   }
   const nonce = randomUUID().slice(0, 8);
+  const team = mode === TEAM_MATCHMAKING_MODE;
+  const starter = team ? TEAM_MATCHMAKING_PYTHON_STARTER : MATCHMAKING_PYTHON_STARTER;
   const [admin, player, other] = await Promise.all([session("game-test"), session("match-" + nonce), session("other-" + nonce)]);
   async function call(path: string, status: number, cookie?: string, body?: unknown) {
     const result = await fetch(origin + path, { method: body === undefined ? "GET" : "POST", redirect: "manual",
@@ -43,7 +46,7 @@ test("matchmaking: public replay and six private scored cases on the isolated wo
     throw Error("Timed out waiting for matchmaking judge");
   }
   try {
-    const example = createMatchmakingProblem([14, 23, 31, 46, 58, 62]);
+    const example = createMatchmakingProblem([14, 23, 31, 46, 58, 62], mode);
     const { problem } = await call("/api/problems", 201, admin, { ...example.settings, slug: "matchmaking-" + nonce });
     const id = problem.id;
     const form = new FormData();
@@ -58,7 +61,8 @@ test("matchmaking: public replay and six private scored cases on the isolated wo
     const page = await call("/games/" + id, 200, player + "; ojp_locale=en");
     assert.match(page, /Public matchmaking scenario/);
     assert.match(page, /Baseline matcher/);
-    const payload = { sourceCode: MATCHMAKING_PYTHON_STARTER, language: "python", input: "tutorial" };
+    if (team) assert.match(page, /Support shortage/);
+    const payload = { sourceCode: starter, language: "python", input: "tutorial" };
     await call("/api/problems/" + id + "/game-preview", 400, player, { ...payload, input: "official" });
     await call("/api/problems/" + id + "/game-preview", 401, undefined, payload);
     const { job } = await call("/api/problems/" + id + "/game-preview", 202, player, payload);
@@ -74,21 +78,24 @@ test("matchmaking: public replay and six private scored cases on the isolated wo
     const replay = preview.result.testResults[0].matchmakingReplay;
     assert.equal(replay.complete, true);
     assert.equal(replay.frames.length, 200);
-    assert.deepEqual(replay.frames[4].pairs, [[1, 3], [2, 4]]);
+    if (team) assert.deepEqual(replay.frames[0].teamMatches, [{ teams: [[1, 4, 6], [2, 3, 5]], ratingDifference: 0 }]);
+    else assert.deepEqual(replay.frames[4].pairs, [[1, 3], [2, 4]]);
     const invalid = await call("/api/problems/" + id + "/game-preview", 202, player,
-      { ...payload, sourceCode: "print('2 1 2 1 2', flush=True)\n" });
+      { ...payload, sourceCode: team ? "print('1 1 2 3 4 5 6', flush=True)\n" : "print('2 1 2 1 2', flush=True)\n" });
     const rejection = await completed(async () => (await call("/api/package-jobs/" + invalid.job.id, 200, player)).job,
       job => job.status === "completed" || job.status === "failed");
     assert.equal(rejection.result.testResults[0].verdict, "wrong_answer");
     const { submission } = await call("/api/submissions", 201, player,
-      { problemId: id, language: "python", sourceCode: MATCHMAKING_PYTHON_STARTER });
+      { problemId: id, language: "python", sourceCode: starter });
     const official = await completed(() => db.heuristicRun.findFirst({
       where: { submissionId: submission.id }, include: { cases: true },
     }), run => run?.status === "completed" || run?.status === "failed");
     assert.equal(official?.status, "completed");
     assert.equal(official.cases.length, 6);
     assert.ok(official.cases.every(c => c.verdict === "accepted" && c.rawScore?.gt(0)));
-    assert.equal((await db.submissionRuntimeState.findUniqueOrThrow({ where: { submissionId: submission.id } })).status, "accepted");
+    const runtime = await db.submissionRuntimeState.findUniqueOrThrow({ where: { submissionId: submission.id } });
+    assert.equal(runtime.status, "accepted");
+    assert.equal(runtime.judgeEnvironmentVersion, mode);
     const result = await call("/api/submissions/" + submission.id, 200, player);
     assert.ok(!JSON.stringify(result).includes("matchmakingReplay"));
     const standings = await call("/problems/" + id + "/standings", 200);

@@ -7,6 +7,7 @@ import {
 } from "@/lib/store";
 import { SiteIcon } from "@/components/site-icon";
 import { deliveryEnabled } from "@/lib/delivery-store";
+import { TEAM_MATCHMAKING_MODE } from "@/lib/matchmaking-game";
 
 export const dynamic = "force-dynamic";
 export default async function GamesPage() {
@@ -47,6 +48,7 @@ export default async function GamesPage() {
               <SiteIcon name="games" />
               <span>
                 {t(
+                  problem.heuristic?.simulation === TEAM_MATCHMAKING_MODE ? "Team matchmaking" :
                   problem.heuristic?.simulation ? "Matchmaking simulator" :
                   problem.heuristic?.game?.objective === "maze"
                     ? "Maze robot"
@@ -57,6 +59,7 @@ export default async function GamesPage() {
             <h2 className="panel-title">{problem.title}</h2>
             <p className="text-soft">
               {t(
+                  problem.heuristic?.simulation === TEAM_MATCHMAKING_MODE ? "Single-player 3 vs 3 team balancing" :
                   problem.heuristic?.simulation ? "Single-player queue management" :
                   problem.heuristic?.game?.protocol === "turns"
                   ? "One action per observation"

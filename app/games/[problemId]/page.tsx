@@ -80,7 +80,7 @@ export default async function GamePage({
           >
             {t("Sign in")}
           </Link>
-          {config.simulation ? <MatchmakingComparison preset="tutorial" /> : null}
+          {config.simulation ? <MatchmakingComparison preset="tutorial" mode={config.simulation} /> : null}
         </section>
       )}
       <details className="panel stack">

@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 import { CodeEditor } from "@/components/code-editor";
 import { SOURCE_CODE_TEMPLATES } from "@/lib/source-code-templates";
 import {gridGameTemplates} from "@/lib/grid-game-templates";
-import { MATCHMAKING_TEMPLATES } from "@/lib/matchmaking-templates";
+import { MATCHMAKING_TEMPLATES, TEAM_MATCHMAKING_TEMPLATES } from "@/lib/matchmaking-templates";
+import { TEAM_MATCHMAKING_MODE } from "@/lib/matchmaking-game";
 import type {HeuristicConfig} from "@/lib/heuristic-config";
 import {GamePreview} from "./game-preview";
 import { Language } from "@/lib/types";
@@ -39,7 +40,8 @@ export function SubmissionForm({
   const router = useRouter();
   const protocol=gameConfig?.game?.protocol;
   const simulation = gameConfig?.simulation;
-  const templates=useMemo(()=>simulation ? { ...SOURCE_CODE_TEMPLATES, ...MATCHMAKING_TEMPLATES } :
+  const templates=useMemo(()=>simulation ? { ...SOURCE_CODE_TEMPLATES,
+    ...(simulation === TEAM_MATCHMAKING_MODE ? TEAM_MATCHMAKING_TEMPLATES : MATCHMAKING_TEMPLATES) } :
     protocol ? gridGameTemplates(protocol) : SOURCE_CODE_TEMPLATES, [protocol, simulation]);
   const [language, setLanguage] = useState<Language>(DEFAULT_SUBMISSION_LANGUAGE);
   const [draftsByLanguage, setDraftsByLanguage] = useState<Record<Language, string>>(

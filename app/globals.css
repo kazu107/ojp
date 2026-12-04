@@ -613,6 +613,7 @@ a {
 .matchmaking-axis { stroke: var(--text-soft); stroke-opacity: 0.22; }
 .matchmaking-waiting { fill: #61c4f5; }
 .matchmaking-matched { fill: #70ddb7; }
+.matchmaking-team-b { fill: #edc973; }
 .matchmaking-pair { stroke: #70ddb7; stroke-width: 2; }
 .matchmaking-expired { stroke: #ff9292; stroke-width: 2; }
 .matchmaking-scrubber { flex: 1 1 12rem; }
@@ -624,6 +625,11 @@ a {
 }
 
 .matchmaking-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.matchmaking-team-card { background: var(--surface-input); padding: 0.75rem; border-radius: 0.7rem; }
+.matchmaking-team-rosters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 0.6rem; }
+.matchmaking-team-rosters ul { padding-inline-start: 1rem; }
+.matchmaking-roster-a { color: #70ddb7; }
+.matchmaking-roster-b { color: #edc973; }
 
 .input,
 .textarea,

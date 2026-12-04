@@ -1,5 +1,5 @@
 import { parseBoardConfig, parseGridGameConfig, type BoardConfig, type GridGameConfig } from "./board-visualization";
-import { MATCHMAKING_MODE } from "./matchmaking-game";
+import { MATCHMAKING_MODE, TEAM_MATCHMAKING_MODE, type MatchmakingMode } from "./matchmaking-game";
 
 export interface HeuristicConfig {
   direction: "maximize" | "minimize";
@@ -11,7 +11,7 @@ export interface HeuristicConfig {
   visualizer: "none" | "knapsack" | "route" | "board";
   board?: BoardConfig;
   game?: GridGameConfig;
-  simulation?: typeof MATCHMAKING_MODE;
+  simulation?: MatchmakingMode;
 }
 
 export const DEFAULT_HEURISTIC_CONFIG: HeuristicConfig = {
@@ -62,11 +62,12 @@ export function parseHeuristicConfig(raw: unknown): HeuristicConfig {
   if (result.game && (result.visualizer !== "board" || !result.board)) throw new Error("Grid games require a board visualizer");
   if (result.game && result.direction !== "maximize") throw new Error("Grid games require maximize scoring");
   if (value.simulation !== undefined) {
-    if (value.simulation !== MATCHMAKING_MODE || result.game || result.visualizer !== "none" ||
+    if ((value.simulation !== MATCHMAKING_MODE && value.simulation !== TEAM_MATCHMAKING_MODE) ||
+        result.game || result.visualizer !== "none" ||
         result.direction !== "minimize" || result.evaluation !== "absolute" ||
         result.aggregate !== "mean" || result.failurePolicy !== "submission_zero")
       throw new Error("Matchmaking requires absolute minimization by mean, with no board and no partial credit for invalid runs");
-    result.simulation = MATCHMAKING_MODE;
+    result.simulation = value.simulation;
   }
   if (
     value.seeds !== undefined &&

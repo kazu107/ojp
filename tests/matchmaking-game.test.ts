@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MatchmakingGame, generateMatchmakingSchedule, parseMatchmakingSchedule, publicMatchmakingSchedule,
-  runMatchmakingBaseline } from "../lib/matchmaking-game";
+  runMatchmakingBaseline, TEAM_MATCHMAKING_MODE, type TeamMatchmakingEntrant } from "../lib/matchmaking-game";
 import { createMatchmakingProblem } from "../lib/matchmaking-problem";
 import { validateProblemPackage } from "../lib/problem-package";
 
@@ -46,4 +46,33 @@ test("six private cases compile into the minimizing package, with independent pu
   assert.ok(bursts.some(row => row.length > 6));
   assert.ok(runMatchmakingBaseline(bursts).complete);
   assert.throws(() => publicMatchmakingSchedule("official"));
+});
+
+test("3 vs 3 requires distinct players in role order and scores the team totals", () => {
+  const game = new MatchmakingGame(publicMatchmakingSchedule("tutorial", TEAM_MATCHMAKING_MODE), TEAM_MATCHMAKING_MODE);
+  assert.equal(game.observation(), "TURN 0 6\n1 1200 0 A\n2 1800 0 A\n3 1400 0 D\n4 1600 0 D\n5 1300 0 S\n6 1700 0 S\n");
+  assert.throws(() => game.step("1 1 2 3 4 5 6"), /each team/i);
+  assert.throws(() => game.step("1 1 3 5 1 4 6"), /twice/i);
+  assert.equal(game.waiting().length, 6);
+  game.step("0");
+  game.step("1 1 4 6 2 3 5");
+  assert.deepEqual(game.replay().frames[1].teamMatches, [{ teams: [[1, 4, 6], [2, 3, 5]], ratingDifference: 0 }]);
+  assert.equal(game.replay().metrics.cost, 60);
+});
+
+test("a 24-player burst still supports at most two team matches per turn", () => {
+  const schedule: TeamMatchmakingEntrant[][] = Array.from({ length: 180 }, () => []);
+  schedule[0] = Array.from({ length: 24 }, (_, index) => [1200, (["A", "D", "S"] as const)[index % 3]]);
+  const baseline = runMatchmakingBaseline(schedule, TEAM_MATCHMAKING_MODE);
+  assert.equal(baseline.frames[0].teamMatches?.length, 2);
+  assert.equal(baseline.frames[1].teamMatches?.length, 2);
+  assert.equal(baseline.metrics.matched, 24);
+  assert.equal(baseline.metrics.left, 0);
+  assert.equal(baseline.metrics.cost, 120);
+  assert.throws(() => parseMatchmakingSchedule(JSON.stringify(schedule)), /arrival schedule/);
+  const parsed = validateProblemPackage("team-matchmaking.zip", createMatchmakingProblem([1, 2, 3, 4, 5, 6], TEAM_MATCHMAKING_MODE).zip);
+  assert.equal(parsed.heuristic?.simulation, TEAM_MATCHMAKING_MODE);
+  assert.equal(parsed.groups[0].tests.length, 6);
+  for (const tc of parsed.groups[0].tests)
+    assert.equal(parseMatchmakingSchedule(tc.input, TEAM_MATCHMAKING_MODE).length, 180);
 });

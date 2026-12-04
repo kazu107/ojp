@@ -62,3 +62,39 @@ int main() {
 }
 `,
 };
+
+export const TEAM_MATCHMAKING_PYTHON_STARTER = `import sys
+
+for line in sys.stdin:
+    if line.strip() == "END":
+        break
+    _, turn, count = line.split()
+    pools = {role: [] for role in "ADS"}
+    for _ in range(int(count)):
+        player, rating, wait, role = sys.stdin.readline().split()
+        pools[role].append((int(player), int(rating), int(wait)))
+    for pool in pools.values():
+        pool.sort(key=lambda player: (-player[2], player[0]))
+    output = []
+    for match in range(min(2, *(len(pool) // 2 for pool in pools.values()))):
+        splits = []
+        for mask in range(4):
+            team_a, team_b = [], []
+            for i, role in enumerate("ADS"):
+                flip = 0 if i == 0 else (mask >> (i - 1)) & 1
+                team_a.append(pools[role][2 * match + flip])
+                team_b.append(pools[role][2 * match + 1 - flip])
+            gap = abs(sum(p[1] for p in team_a) - sum(p[1] for p in team_b))
+            splits.append((gap, mask, team_a, team_b))
+        _, _, team_a, team_b = min(splits)
+        output.extend(p[0] for p in team_a + team_b)
+    print(len(output) // 6, *output, flush=True)
+`;
+
+export const TEAM_MATCHMAKING_TEMPLATES: Partial<Record<Language, string>> = {
+  ...MATCHMAKING_TEMPLATES,
+  python: TEAM_MATCHMAKING_PYTHON_STARTER,
+  pypy: TEAM_MATCHMAKING_PYTHON_STARTER,
+  cpp: MATCHMAKING_TEMPLATES.cpp!.replace("std::cin >> id >> rating >> wait;",
+    "char role;\n            std::cin >> id >> rating >> wait >> role;"),
+};

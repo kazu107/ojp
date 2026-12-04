@@ -2,14 +2,15 @@ import { Prisma } from "@prisma/client";
 import { assertGameExecutionAllowed } from "./grid-game-runtime";
 import { scoreString } from "./heuristic-score";
 import { runJudgeCommand, type JudgeCommandResult } from "./judge-process";
-import { MatchmakingGame, parseMatchmakingSchedule } from "./matchmaking-game";
+import { MatchmakingGame, parseMatchmakingSchedule, type MatchmakingMode } from "./matchmaking-game";
 import type { SubmissionStatus } from "./types";
 
 export async function runMatchmakingCase(input: {
   commands: string[]; args: string[]; cwd: string; input: string; timeLimitMs: number; memoryLimitMb: number;
+  mode: MatchmakingMode;
 }) {
   assertGameExecutionAllowed();
-  const game = new MatchmakingGame(parseMatchmakingSchedule(input.input));
+  const game = new MatchmakingGame(parseMatchmakingSchedule(input.input, input.mode), input.mode);
   const abort = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let failure: { verdict: SubmissionStatus; message: string } | undefined;
