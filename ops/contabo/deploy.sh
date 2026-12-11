@@ -12,7 +12,7 @@ worker=ojp-production-worker.service
 route=/data/coolify/proxy/dynamic/ojp-production.yml
 dropin=/etc/systemd/system/ojp-production-worker.service.d/20-autodeploy.conf
 mode=${1:---poll}
-[[ "$mode" == --poll || "$mode" == --prepare || "$mode" == --check ]]
+[[ "$mode" == --poll || "$mode" == --prepare || "$mode" == --check || "$mode" == --plan-worker-prune || "$mode" == --prune-workers ]]
 install -d -m 700 "$state" "$state/releases"
 exec 9>"$state/lock"
 flock -n 9 || exit 0
@@ -30,6 +30,17 @@ tag=$(docker inspect "$web" --format '{{.Config.Image}}')
 [[ "$tag" =~ ^ojp-(migration|release):[a-f0-9]+$ ]] || fail "Unexpected live image"
 oldroot=$(systemctl show "$worker" -P RootDirectory)
 [[ "$oldroot" =~ ^/opt/ojp-worker-[a-f0-9]+$ ]] || fail "Unexpected live worker root"
+prune_workers() {
+  local helper=/usr/local/libexec/ojp-worker-retention.sh
+  [ -f "$helper" ] || return 1
+  # shellcheck source=ops/contabo/worker-retention.sh
+  source "$helper" || return 1
+  ojp_prune_worker_roots "$state" "$1" "$worker" "$web" "$2"
+}
+case "$mode" in
+  --plan-worker-prune) prune_workers "$current" yes || fail "Worker retention checks failed; nothing removed"; exit 0 ;;
+  --prune-workers) prune_workers "$current" no || fail "Worker retention checks or cleanup failed"; exit 0 ;;
+esac
 read -r coolify_user <coolify-user-id
 [[ "$coolify_user" =~ ^[0-9]+$ ]] || fail "Invalid local Coolify principal"
 main_sha() {
@@ -38,7 +49,13 @@ main_sha() {
 }
 target=$(main_sha)
 sha_ok "$target" || fail "Could not verify the current main commit"
-if [ "$target" = "$current" ]; then say "Current main is already running: $current"; exit 0; fi
+if [ "$target" = "$current" ]; then
+  if [ "$mode" = --poll ]; then
+    prune_workers "$current" no || say "Warning: worker retention checks or cleanup failed"
+  fi
+  say "Current main is already running: $current"
+  exit 0
+fi
 
 github() {
   curl -fsS --proto '=https' --max-time 25 -H 'Accept: application/vnd.github+json' "$api$1"
@@ -287,8 +304,11 @@ systemctl daemon-reload
 systemctl start "$worker"
 wait_worker "$newroot"
 cp "$work/compose.new" "$root/production-compose.yml"
+printf '%s\n' "$oldroot" >"$work/previous-worker-root.next"
+mv -T "$work/previous-worker-root.next" "$work/previous-worker-root"
 set_route "$work/route.new"
 printf '%s\n' "$target" >current-sha.next
 mv current-sha.next current-sha
 rm -f "$work/switching"
 say "Production now serves $target with the matching isolated worker"
+prune_workers "$target" no || say "Warning: worker retention checks or cleanup failed"
