@@ -13,7 +13,7 @@
     "game:make-matchmaking": "tsx scripts/create-matchmaking-problem.ts",
     "template:game-zip": "tsx scripts/create-grid-game-examples.ts",
     "test:judge": "tsx --test tests/language-ui.test.tsx tests/competitive-languages.test.ts tests/brainfuck.test.ts tests/judge-process.test.ts tests/judge-runtime.test.ts tests/judge-sandbox.test.ts",
-    "test:ops": "node --test tests/judge-host-probe.test.mjs",
+    "test:ops": "node --test tests/judge-host-probe.test.mjs tests/discord-health.test.mjs",
     "judge:doctor": "tsx scripts/judge-doctor.ts",
     "judge:probe": "node scripts/judge-host-probe.mjs",
     "judge:probe:heroku": "node scripts/judge-heroku-probe.mjs",

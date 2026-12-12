@@ -1,0 +1,57 @@
+name: OJP uptime monitor
+
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Check production or send a Discord test notification'
+        type: choice
+        default: check
+        options:
+          - check
+          - test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ojp-uptime-monitor
+  cancel-in-progress: false
+
+jobs:
+  uptime:
+    if: github.repository == 'kazu107/ojp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      MONITOR_MODE: ${{ inputs.mode || 'check' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Restore monitor status
+        if: env.MONITOR_MODE == 'check'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ojp-uptime-monitor
+          key: ojp-uptime-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ojp-uptime-v1-
+      - name: Check production or test notification
+        id: monitor
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: node ops/monitor/discord-health.mjs "$RUNNER_TEMP/ojp-uptime-monitor"
+      - name: Store changed monitor status
+        if: steps.monitor.outputs.state_changed == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ojp-uptime-monitor
+          key: ojp-uptime-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Report failed health check
+        if: steps.monitor.outputs.health == 'down'
+        run: exit 1

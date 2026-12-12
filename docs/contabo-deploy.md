@@ -2,6 +2,8 @@
 
 The public repository and GitHub Actions are the release authority, not a public deployment endpoint. The VPS checks for a successful `Judge Checks` push run and a successful `Authorize release` job in `Contabo deployment` for the exact current `main` SHA. The VPS uses GitHub's public endpoints. No production credentials, SSH keys or Coolify API secrets are stored in GitHub.
 
+For Web and database outage notifications, see [the independent Discord uptime monitor](discord-uptime-monitor.md).
+
 - Push to `main` as usual. `Confirm live origin` in GitHub Actions passes only once a fresh public HTTPS response identifies the exact commit.
 - The VPS builds the image without production secrets, verifies Web startup using the rehearsal DB and runs toolchain checks against the candidate isolated worker. A failed build/probe does not change production.
 - The worker and Web are switched together, with a brief write gate. Active contests or nonempty queues defer the switch. A failure before reopening public traffic restores the last healthy service and worker.
