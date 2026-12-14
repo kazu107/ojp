@@ -456,6 +456,19 @@ a {
   border-bottom: none;
 }
 
+.submission-advanced { border-block: 1px solid var(--panel-border); }
+.submission-advanced summary { cursor: pointer; padding: 0.85rem 0; font-weight: 600; }
+.submission-advanced summary .badge { margin-inline-start: 0.6rem; }
+.submission-advanced .form-grid { margin-bottom: 1rem; }
+.submission-range { display: grid; gap: 0.6rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.submission-advanced input { min-width: 0; }
+.submission-advanced [role="alert"] { color: var(--danger); margin-bottom: 1rem; }
+.submission-sort { display: flex; align-items: center; gap: 0.4rem; white-space: nowrap; padding-block: 0.9rem; margin-block: -0.9rem; }
+.submission-sort span { opacity: 0.6; font-size: 0.95rem; }
+th[aria-sort] .submission-sort, .submission-sort:hover { color: var(--accent-soft); }
+th[aria-sort] .submission-sort span { opacity: 1; }
+#results { scroll-margin-top: 6rem; }
+
 .table tr.problem-row-solved td {
   background: rgba(92, 214, 168, 0.1);
 }

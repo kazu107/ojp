@@ -48,7 +48,7 @@
     "template:interactive-zip": "tsx scripts/create-interactive-package-template.ts",
     "test:interactive:db": "tsx --test tests/interactive-db.integration.test.ts",
     "db:workspace-features": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/workspace-features-schema.sql",
-    "test:workspace": "tsx --test tests/local-drafts.test.ts tests/draft-recovery.test.mjs tests/problem-workspace.test.ts tests/workspace-ui.test.tsx tests/problem-package-immutability.test.ts",
+    "test:workspace": "tsx --test tests/local-drafts.test.ts tests/draft-recovery.test.mjs tests/problem-workspace.test.ts tests/workspace-ui.test.tsx tests/problem-package-immutability.test.ts tests/submission-search.test.ts",
     "test:workspace:integration": "tsx --test tests/workspace-http.integration.test.ts",
     "db:heuristic": "node scripts/prisma-with-default-db-url.mjs db execute --schema prisma/schema.prisma --file prisma/heuristic-schema.sql",
     "test:heuristic": "tsx --test tests/heuristic.test.ts tests/heuristic-ui.test.mjs",
