@@ -973,10 +973,11 @@ async function persistStoreSnapshotNow(): Promise<void> {
       const snapshot = captureStoreSnapshot(store);
       const snapshotJson = JSON.stringify(snapshot);
       if (snapshotJson !== globalStore.__ojpStoreLastPersistedSnapshotJson) {
-        await prisma.appState.upsert({where:{id:STORE_STATE_ID},
+        const written = await prisma.appState.upsert({where:{id:STORE_STATE_ID}, select:{updatedAt:true},
           update:{snapshot:snapshot as unknown as Prisma.InputJsonValue},
           create:{id:STORE_STATE_ID,snapshot:snapshot as unknown as Prisma.InputJsonValue}});
         globalStore.__ojpStoreLastPersistedSnapshotJson = snapshotJson;
+        globalStore.__ojpStoreLastSeenDbUpdatedAt = written.updatedAt.toISOString();
       }
     } while (globalStore.__ojpStorePersistQueued);
   })();
@@ -1035,6 +1036,7 @@ async function refreshStoreFromDbNow(): Promise<void> {
   if (!STORE_DB_SYNC_ENABLED) {
     return;
   }
+  const previousVersion = globalStore.__ojpStoreLastSeenDbUpdatedAt;
   const meta = await prisma.appState.findUnique({
     where: { id: STORE_STATE_ID },
     select: { updatedAt: true },
@@ -1055,6 +1057,11 @@ async function refreshStoreFromDbNow(): Promise<void> {
     return;
   }
 
+  // A web write or another refresh may have finished while this read was in flight.
+  if (globalStore.__ojpStoreLastSeenDbUpdatedAt !== previousVersion ||
+      globalStore.__ojpStorePersistInFlight ||
+      (JUDGE_PROCESS_MODE === "web" &&
+        JSON.stringify(captureStoreSnapshot(store)) !== globalStore.__ojpStoreLastPersistedSnapshotJson)) return;
   applyStoreSnapshotInPlace(store, state.snapshot as unknown as StoreSnapshot);
   normalizeStoreInPlace(store);
   globalStore.__ojpStoreLastPersistedSnapshotJson = JSON.stringify(captureStoreSnapshot(store));
@@ -3015,6 +3022,8 @@ async function applyProblemPackageExtractedInternal(
 ): Promise<Problem> {
   await recordCurrentProblemRevision(problem,actorId,"baseline");
   if(packageData.validation.config.problem.tags !== undefined)await saveProblemTags(problem.id,packageData.validation.config.problem.tags);
+  // A refresh during revision capture can replace the in-memory problem object.
+  problem = resolveProblemIfExists(problem.id);
   problem.timeLimitMs = packageData.validation.config.timeLimitMs;
   problem.memoryLimitMb = packageData.validation.config.memoryLimitMb;
   problem.scoringType =
@@ -3061,6 +3070,7 @@ async function applyProblemPackageManifestInternal(
   void previousRef;
   await recordCurrentProblemRevision(problem,actorId,"baseline");
   if(manifest.validation.config.problem.tags !== undefined)await saveProblemTags(problem.id,manifest.validation.config.problem.tags);
+  problem = resolveProblemIfExists(problem.id);
   problem.timeLimitMs = manifest.validation.config.timeLimitMs;
   problem.memoryLimitMb = manifest.validation.config.memoryLimitMb;
   problem.scoringType =

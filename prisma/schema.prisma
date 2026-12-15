@@ -13,6 +13,7 @@ model SocialEdge {
 
 model SocialPreference {
   userId String @id
+  showHandle Boolean @default(false)
   lists String @default("public")
   activity String @default("public")
   invites String @default("mutual")

@@ -182,6 +182,8 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
       ["compare_delivery", "compare_heuristic", "get_delivery_comparison", "get_game", "get_heuristic_comparison",
         "get_practice_problem", "get_practice_submission", "get_registration", "get_replay", "get_trial",
       "list_following", "list_opponents", "prepare_registration", "run_trial", "submit_practice", "submit_registration"]);
+    assert.deepEqual((await toolFor(mcp,"list_following")).players,[{id:opponentUser.id,username:null,mutual:true}]);
+    await social(bob,"settings","",200,{activity:"mutual",lists:"private",invites:"mutual",disabled:[],showHandle:true});
     assert.deepEqual((await toolFor(mcp,"list_following")).players,[{id:opponentUser.id,username:opponentUser.username,mutual:true}]);
     const directory = toolData(await mcp.callTool({ name: "list_opponents", arguments: {} }));
     const following = await toolFor(mcp,"list_opponents",{following:true});

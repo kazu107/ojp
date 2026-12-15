@@ -2,12 +2,21 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./db/prisma";
 
 export const defaults = {
+  showHandle: false,
   activity: "public",
   lists: "public",
   invites: "mutual",
   disabled: [] as string[],
   readAt: null,
 };
+
+export async function visibleHandles(ids?: string[]) {
+  const rows = await prisma.socialPreference.findMany({
+    where: { showHandle: true, ...(ids ? { userId: { in: ids } } : {}) },
+    select: { userId: true },
+  });
+  return new Set(rows.map(row => row.userId));
+}
 export async function graph(id: string, db: Prisma.TransactionClient = prisma) {
   const edges = await db.socialEdge.findMany({
     where: { OR: [{ actor: id }, { target: id }] },

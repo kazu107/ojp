@@ -139,7 +139,7 @@ export default async function Player({
       <section className="page-head">
         <div>
           <h1 className="page-title">{user.displayName}</h1>
-          <p className="text-soft">@{user.username}</p>
+          <p className="text-soft">{owner.preference.showHandle ? "@"+user.username : user.id}</p>
         </div>
         {g && !self ? (
           <div className="button-row">

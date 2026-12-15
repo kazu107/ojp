@@ -1,6 +1,6 @@
 import { getI18n } from "@/lib/i18n/server";
 import { getOptionalCurrentUser, publicPlayers } from "@/lib/store";
-import { graph } from "@/lib/social-graph";
+import { graph, visibleHandles } from "@/lib/social-graph";
 import { PlayerLink, SocialNav } from "@/components/social";
 import { SocialForm } from "@/components/social-controls";
 
@@ -16,13 +16,14 @@ export default async function Players({
   const q = String(params.q ?? "")
     .trim()
     .toLowerCase();
+  const handles = await visibleHandles();
   const users = publicPlayers()
     .filter(
       (u) =>
         !g?.blocked.has(u.id) &&
-        [u.displayName, u.username].some((s) => s.toLowerCase().includes(q)),
+        [u.displayName, u.id, handles.has(u.id) ? u.username : ""].some((s) => s.toLowerCase().includes(q)),
     )
-    .sort((a, b) => a.username.localeCompare(b.username));
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const pages = Math.max(1, Math.ceil(users.length / 30)),
     page = Math.max(1, Math.min(pages, Math.trunc(Number(params.page)) || 1));
   const link = (n: number) =>
@@ -36,7 +37,7 @@ export default async function Players({
           type="search"
           className="input"
           name="q"
-          placeholder={t("Display name or username")}
+          placeholder={t("Display name, ID or public username")}
           defaultValue={q}
         />
         <button type="submit" className="button button-primary">
@@ -48,7 +49,7 @@ export default async function Players({
           <div className="social-event" key={u.id}>
             <PlayerLink id={u.id} />
             <span>
-              @{u.username} {g?.mutual.has(u.id) ? t("Mutual follow") : ""}
+              {handles.has(u.id) ? "@"+u.username : u.id} {g?.mutual.has(u.id) ? t("Mutual follow") : ""}
             </span>
             {g && u.id !== g.id ? (
               <SocialForm

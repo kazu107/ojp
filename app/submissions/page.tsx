@@ -1,6 +1,6 @@
 import {scoreString} from "@/lib/heuristic-score";
 import {prisma} from "@/lib/db/prisma";
-import { friendIds } from "@/lib/social-graph";
+import { friendIds, visibleHandles } from "@/lib/social-graph";
 import { PlayerLink } from "@/components/social";
 import { advancedKeys, columns, ranges, readQuery, searchSubmissions, sortSettings, type Column } from "@/lib/submission-search";
 import { SUBMISSION_LANGUAGES as LANGUAGE_FILTER_VALUES } from "@/lib/languages";
@@ -75,6 +75,7 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
 
   const problems = new Map([...new Set(submissions.map(s => s.problemId))].map(id => [id, getProblemById(id)]));
   const users = new Map([...new Set(submissions.map(s => s.userId))].map(id => [id, findUser(id)]));
+  const handles = raw.userName ? await visibleHandles() : new Set<string>();
   const heuristicIds = submissions.filter(s => s.heuristic || problems.get(s.problemId)?.heuristic).map(s => s.id);
   const scores = new Map<string, string | null>();
   for (let i = 0; i < heuristicIds.length; i += 2000) {
@@ -90,7 +91,8 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
   }
   const results = searchSubmissions(submissions.map(submission => {
     const user = users.get(submission.userId), problem = problems.get(submission.problemId);
-    return { submission, user: user?.displayName ?? submission.userId, username: user?.username ?? "",
+    return { submission, user: user?.displayName ?? submission.userId,
+      username: handles.has(submission.userId) || submission.userId===me?.id ? user?.username ?? "" : "",
       title: problem?.title ?? submission.problemId, difficulty: problem?.difficulty ?? null,
       kind: submission.heuristic || scores.has(submission.id) ? "heuristic" : problem?.judgeType ?? "batch",
       score: scores.has(submission.id) ? scores.get(submission.id) ?? null : String(submission.score) };

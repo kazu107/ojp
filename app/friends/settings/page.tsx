@@ -17,6 +17,10 @@ export default async function Settings() {
       <SocialNav />
       <section className="panel stack">
         <SocialForm action="settings" primary label="Save">
+          <label>
+            <input type="checkbox" name="showHandle" defaultChecked={g.preference.showHandle} />{" "}
+            {t("Show my username in player search and social profiles")} (@{me.username})
+          </label>
           <div className="form-grid">
             {(
               [

@@ -59,7 +59,7 @@ export async function socialAction(id: string, body: Record<string, unknown>) {
         disabled.some((k) => !noticeKinds.includes(k))
       )
         throw invalid();
-      const data = { lists, activity, invites, disabled };
+      const data = { lists, activity, invites, disabled, showHandle: body.showHandle === true };
       await tx.socialPreference.upsert({
         where: { userId: id },
         create: { userId: id, ...data },

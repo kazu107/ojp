@@ -1,4 +1,6 @@
 {
+  "Show my username in player search and social profiles": {"ja":"プレイヤー検索・プロフィール・フォロー一覧でユーザー名を公開する","en":"Show my username in player search, profiles and following lists"},
+  "Display name, ID or public username": {"ja":"表示名・ID・公開ユーザー名","en":"Display name, ID or public username"},
   "AC": {"ja":"AC","en":"AC"},
   "Read following list": {"ja":"フォロー中のプレイヤー一覧の読み取り","en":"Read following list"},
   "Players": {"en":"Players","ja":"プレイヤー"},

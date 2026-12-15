@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS "SocialEdge" (
 );
 CREATE INDEX IF NOT EXISTS "SocialEdge_target_kind_idx" ON "SocialEdge"(target,kind);
 CREATE TABLE IF NOT EXISTS "SocialPreference" (
+  "showHandle" boolean NOT NULL DEFAULT false,
   "userId" text PRIMARY KEY, lists text NOT NULL DEFAULT 'public', activity text NOT NULL DEFAULT 'public',
   invites text NOT NULL DEFAULT 'mutual', disabled text[] DEFAULT ARRAY[]::text[], "readAt" timestamp(3)
 );

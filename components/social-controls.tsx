@@ -49,6 +49,7 @@ export function SocialForm({
               ),
               invites: form.get("invites"),
               lists: form.get("lists"),
+              showHandle: form.has("showHandle"),
               activity: form.get("activity"),
             }),
           });

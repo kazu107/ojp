@@ -6,7 +6,7 @@ import { queueAgentHeuristicComparison, readAgentHeuristicComparison, readAgentP
   readAgentPracticeResult } from "@/lib/agent-practice";
 import { DeliveryError, parseDeliveryBotSource } from "@/lib/delivery-store";
 import { createAgentPracticeSubmission } from "@/lib/store";
-import { graph } from "@/lib/social-graph";
+import { graph, visibleHandles } from "@/lib/social-graph";
 import { activeDeliveryPlayerHandles } from "@/lib/store";
 
 const scopes = {
@@ -52,7 +52,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
         const cursor=body.after===undefined?"":safeId(body.after);
         const ids=[...g.following].filter(id=>!g.blocked.has(id)&&id>cursor).sort().slice(0,51);
         const users=await activeDeliveryPlayerHandles(ids.slice(0,50));
-        return agentJson({players:[...users].map(([id,username])=>({id,username,mutual:g.mutual.has(id)})),
+        const handles=await visibleHandles([...users.keys()]);
+        return agentJson({players:[...users].map(([id,username])=>({id,username:handles.has(id)?username:null,mutual:g.mutual.has(id)})),
           next:ids.length>50?ids[49]:null});
       }
       case "get_registration":
