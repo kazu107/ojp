@@ -2,6 +2,55 @@ generator client {
   provider = "prisma-client-js"
 }
 
+model SocialEdge {
+  actor String
+  target String
+  kind String
+  createdAt DateTime @default(now())
+  @@id([actor, target, kind])
+  @@index([target, kind])
+}
+
+model SocialPreference {
+  userId String @id
+  lists String @default("public")
+  activity String @default("public")
+  invites String @default("mutual")
+  disabled String[] @default([])
+  readAt DateTime?
+}
+
+model SocialRoom {
+  id String @id
+  host String
+  players String[]
+  accepted String[]
+  versions Json
+  status String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  games SocialGame[]
+  @@index([host, createdAt])
+}
+
+model SocialGame {
+  id String @id
+  roomId String
+  room SocialRoom @relation(fields:[roomId], references:[id])
+  a String
+  b String
+  @@index([roomId])
+}
+
+model SocialNotice {
+  id String @id
+  recipient String
+  actor String
+  kind String
+  createdAt DateTime @default(now())
+  @@index([recipient, createdAt])
+}
+
 model HeuristicRun {
   id           String               @id
   submissionId String

@@ -27,10 +27,13 @@ function countdown(ms: number) {
 export function ContestLivePanel({
   initial,
   signedIn,
+  friends=[],
 }: {
   initial: ContestLiveData;
   signedIn: boolean;
+  friends?:string[];
 }) {
+  const [friendsOnly,setFriendsOnly]=useState(false);
   const { t } = useI18n();
   const [data, setData] = useState(initial);
   const [now, setNow] = useState(Date.parse(initial.serverNow));
@@ -178,7 +181,7 @@ export function ContestLivePanel({
             {rows.map((row) => (
               <tr key={row.userId}>
                 <td>{row.rank||"-"}</td>
-                <td>{row.displayName ?? row.userId}</td>
+                <td><Link className="link" href={"/users/"+row.userId}>{row.displayName ?? row.userId}</Link></td>
                 <td>{row.heuristicScore!==undefined?row.heuristicScore??"-":row.totalScore}</td>
                 {!legacy?<td>{row.penalty}</td>:null}
                 {full
@@ -314,13 +317,18 @@ export function ContestLivePanel({
       </section>
       <section className="panel stack">
         <h2 className="panel-title">{t("Official Standings")}</h2>
+        {signedIn?<div className="button-row">
+          <button className={"button "+(!friendsOnly?"button-primary":"button-secondary")} onClick={()=>setFriendsOnly(false)}>{t("All")}</button>
+          <button className={"button "+(friendsOnly?"button-primary":"button-secondary")} onClick={()=>setFriendsOnly(true)}>{t("Following and me")}</button>
+        </div>:null}
         <p className="text-soft">
           {t(ratingMessages[data.ratingResult.status])}
         </p>
         {data.detailLevel === "hidden" ? (
           <p>{t("このコンテストの順位表は終了後に公開されます。")}</p>
         ) : data.rows.length ? (
-          table(data.rows, data.detailLevel === "full", data.rated)
+          table(friendsOnly?data.rows.filter(r=>friends.includes(r.userId)).map((row,_,rows)=>({...row,
+            rank:row.rank?rows.findIndex(r=>r.rank===row.rank)+1:0})):data.rows, data.detailLevel === "full", data.rated)
         ) : (
           <p>{t("順位表データがありません。")}</p>
         )}

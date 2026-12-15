@@ -23,6 +23,7 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
   const [practiceSubmit, setPracticeSubmit] = useState(false);
   const [practiceCompare, setPracticeCompare] = useState(false);
   const [practiceRead, setPracticeRead] = useState(false);
+  const [socialRead,setSocialRead]=useState(false);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -35,13 +36,14 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
     setNotice("");
     try {
       const result = await post("/api/agent-access/tokens", { label, allowDrafts: mode !== "trial",
-        allowSubmit: mode === "submit", practiceSubmit, practiceCompare, practiceRead });
+        allowSubmit: mode === "submit", practiceSubmit, practiceCompare, practiceRead, socialRead });
       setSecret(result.secret);
       setLabel("");
       setMode("trial");
       setPracticeSubmit(false);
       setPracticeCompare(false);
       setPracticeRead(false);
+      setSocialRead(false);
       router.refresh();
     } catch (e) { setError(t(e instanceof Error ? e.message : "Agent integration request failed")); }
     finally { setBusy(false); }
@@ -72,6 +74,7 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
       </label>
       <fieldset className="stack">
         <legend>{t("Permissions")}</legend>
+        <label><input type="checkbox" checked={socialRead} onChange={e=>setSocialRead(e.target.checked)}/> {t("Read following list")}</label>
         <label><input type="radio" name="permission" value="trial" checked={mode === "trial"} onChange={() => setMode("trial")} />
           {" "}{t("Trial only")}</label>
         <label><input type="radio" name="permission" value="draft" checked={mode === "draft"} onChange={() => setMode("draft")} />
@@ -114,6 +117,7 @@ export function DeliveryAgentTokens({ tokens }: { tokens: TokenView[] }) {
           token.scopes.includes("delivery:submit") ? t("Trial, drafts and ranked submission") :
             token.scopes.includes("delivery:prepare") ? t("Trial and registration drafts") : t("Trial only"),
           ...(token.scopes.includes("practice:read") ? [t("Practice problem reading")] : []),
+          ...(token.scopes.includes("social:read") ? [t("Read following list")] : []),
           ...(token.scopes.includes("practice:submit") ? [t("Ordinary practice submissions")] : []),
           ...(token.scopes.includes("practice:compare") ? [t("Heuristic public sample comparisons")] : []),
         ].join(" / ")}</td>

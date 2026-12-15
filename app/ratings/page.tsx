@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { friendIds } from "@/lib/social-graph";
+import { FriendsToggle } from "@/components/social";
 import { getI18n } from "@/lib/i18n/server";
 import {
   findUser,
@@ -7,11 +9,12 @@ import {
 } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
-export default async function RatingsPage() {
+export default async function RatingsPage({searchParams}:{searchParams:Promise<{friends?:string}>}) {
   const { t } = await getI18n();
-  await getOptionalCurrentUser();
+  const me=await getOptionalCurrentUser();
+  const ids=me && (await searchParams).friends==="1" ? await friendIds(me.id) : null;
   const { ratings, history } = await getRatingStatistics();
-  const rows = [...ratings].sort(
+  const rows = [...ratings].filter(([id])=>!ids||ids.includes(id)).sort(
     (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
   );
   return (
@@ -58,6 +61,7 @@ export default async function RatingsPage() {
       </section>
       <section className="panel stack">
         <h2 className="panel-title">{t("Rating Leaderboard")}</h2>
+        {me?<FriendsToggle base="/ratings" selected={!!ids}/>:null}
         {rows.length ? (
           <div className="table-wrap">
             <table className="table">
@@ -75,7 +79,7 @@ export default async function RatingsPage() {
                     <td>
                       {rows.findIndex(([, value]) => value === rating) + 1}
                     </td>
-                    <td>{findUser(id)?.displayName ?? id}</td>
+                    <td><Link className="link" href={"/users/"+id}>{findUser(id)?.displayName ?? id}</Link></td>
                     <td>{rating}</td>
                     <td>
                       {history.filter((item) => item.userId === id).length}

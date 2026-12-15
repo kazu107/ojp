@@ -1,5 +1,6 @@
 
 import { DraftScope } from "@/components/draft-recovery";
+import { NotificationBell } from "./social-controls";
 import { getI18n } from "@/lib/i18n/server";
 import { AuthControls } from "@/components/auth-controls";
 import { LanguageSwitcher } from "@/components/language-switcher";
@@ -16,6 +17,7 @@ export async function SiteShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="site-root">
       <SiteNavigation signedIn={!!me} isAdmin={me?.role === "admin"} canCreateProblem={canCreateProblem}>
+        {me?.status==="active" ? <NotificationBell/> : null}
         <AuthControls />
         <LanguageSwitcher />
       </SiteNavigation>

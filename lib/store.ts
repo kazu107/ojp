@@ -3826,6 +3826,10 @@ export function findUser(userId: string): User | undefined {
   return store.users.find((user) => user.id === userId);
 }
 
+export function publicPlayers() {
+  return store.users.filter(u=>u.status==="active").map(({id,username,displayName})=>({id,username,displayName}));
+}
+
 export async function isActiveAgentOwner(userId: string, db: Prisma.TransactionClient = prisma): Promise<boolean> {
   if (!STORE_DB_SYNC_ENABLED) return findUser(userId)?.status === "active";
   // Read only the account status from the authoritative snapshot on each token use.

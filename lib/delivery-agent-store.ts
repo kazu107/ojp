@@ -20,7 +20,7 @@ export function assertDeliveryAgentEnabled() {
   if (!deliveryAgentEnabled()) throw new DeliveryError("Agent integration is disabled", 404);
 }
 export type AgentScope = "delivery:read" | "delivery:trial" | "delivery:prepare" | "delivery:submit" |
-  "practice:read" | "practice:submit" | "practice:compare";
+  "practice:read" | "practice:submit" | "practice:compare" | "social:read";
 const BASIC_SCOPES: AgentScope[] = ["delivery:read", "delivery:trial"];
 const tokenFields = { id: true, label: true, scopes: true, createdAt: true, expiresAt: true, revokedAt: true } as const;
 
@@ -37,11 +37,11 @@ async function requireActiveOwner(ownerId: string, db?: Prisma.TransactionClient
 }
 
 export async function createAgentAccessToken(ownerId: string, label: unknown, allowDrafts: unknown, allowSubmit: unknown = false,
-  practiceSubmit: unknown = false, practiceCompare: unknown = false, practiceRead: unknown = false) {
+  practiceSubmit: unknown = false, practiceCompare: unknown = false, practiceRead: unknown = false, socialRead: unknown = false) {
   assertDeliveryAgentEnabled();
   if (typeof label !== "string" || !label.trim() || label.length > 40 || !isWellFormedText(label) ||
       Array.from(label).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
-      typeof allowDrafts !== "boolean" || typeof allowSubmit !== "boolean" ||
+      typeof allowDrafts !== "boolean" || typeof allowSubmit !== "boolean" || typeof socialRead !== "boolean" ||
       typeof practiceSubmit !== "boolean" || typeof practiceCompare !== "boolean" || typeof practiceRead !== "boolean")
     throw new DeliveryError("Invalid agent token settings");
   const scopes: AgentScope[] = [...BASIC_SCOPES];
@@ -50,6 +50,7 @@ export async function createAgentAccessToken(ownerId: string, label: unknown, al
   if (practiceRead || practiceSubmit || practiceCompare) scopes.push("practice:read");
   if (practiceSubmit) scopes.push("practice:submit");
   if (practiceCompare) scopes.push("practice:compare");
+  if (socialRead) scopes.push("social:read");
   await requireActiveOwner(ownerId);
   return withDeliveryLock(async tx => {
     const now = new Date();

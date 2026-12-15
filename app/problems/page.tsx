@@ -95,7 +95,7 @@ export default async function ProblemsPage({searchParams}:{searchParams:Promise<
                     </td>
                     <td>
                       {problem.timeLimitMs} {t(" ms / ")}{problem.memoryLimitMb} {t(" MB")}</td>
-                    <td>{findUser(problem.authorId)?.displayName ?? problem.authorId}</td>
+                    <td><Link className="link" href={"/users/"+problem.authorId}>{findUser(problem.authorId)?.displayName ?? problem.authorId}</Link></td>
                     <td>{formatDate(problem.updatedAt, locale)}</td>
                     <td>
                       <div className="button-row">

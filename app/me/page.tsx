@@ -97,6 +97,10 @@ export default async function MePage() {
 
       <section className="panel stack">
         <p className="text-soft">{t("Username: ")}{user.username}</p>
+        <div className="button-row">
+          <Link href={"/users/"+user.id} className="button button-secondary">{t("Public profile")}</Link>
+          <Link href="/friends/settings" className="button button-secondary">{t("Social settings")}</Link>
+        </div>
         <p className="text-soft">{t("Display Name: ")}{user.displayName}</p>
         <p className="text-soft">{t("Role: ")}{t(user.role)}</p>
         <p className="text-soft">{t("Status: ")}{t(user.status)}</p>

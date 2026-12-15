@@ -6,10 +6,11 @@ import type { Translator } from "@/lib/i18n/shared";
 
 type LadderOverview = Awaited<ReturnType<typeof deliveryLadderOverview>>;
 
-export function DeliveryLadderPanel({ arena, t, opponentIds }: {
+export function DeliveryLadderPanel({ arena, t, opponentIds, friends }: {
+  friends?:boolean;
   arena: LadderOverview; t: Translator; opponentIds: ReadonlySet<string>;
 }) {
-  const page = (target: number) => "/games/delivery?rankPage=" + target;
+  const page = (target: number) => "/games/delivery?rankPage=" + target+(friends?"&friends=1":"");
   return <section className="panel stack">
     <h2 className="panel-title">{t("Continuous standings")}</h2>
     <nav className="button-row" aria-label={t("Delivery standings")}>
@@ -24,7 +25,7 @@ export function DeliveryLadderPanel({ arena, t, opponentIds }: {
       <thead><tr><th>{t("Rank")}</th><th>{t("Bot")}</th><th>{t("Rank score")}</th><th>{t("Estimated rating")}</th><th>{t("Evaluated sets")}</th>
         {opponentIds.size > 0 ? <th>{t("Trial opponent")}</th> : null}</tr></thead>
       <tbody>{arena.standings.map(row => <tr key={row.userId}>
-        <td>{row.rank}</td><td>{row.rankedName}
+        <td>{row.rank}</td><td><Link className="link" href={"/users/"+row.userId}>{row.rankedName}</Link>
           {row.state === "pending" ? <small className="text-soft">{" \u00b7 "}{t("Previous version")}</small> : null}</td>
         <td>{row.rankedScore}</td><td>{row.rankedRating}{" \u00b1 "}{row.rankedDeviation}</td><td>{row.rankedSets}</td>
         {opponentIds.size > 0 ? <td>{row.rankedVersionId && opponentIds.has(row.rankedVersionId) ?

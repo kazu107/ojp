@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MarkdownBlock } from "@/components/markdown-block";
 import { ContestLivePanel } from "@/components/contest-live-panel";
+import { friendIds } from "@/lib/social-graph";
 import { formatDate } from "@/lib/presentation";
 import {
   canEditContestByViewer,
@@ -57,7 +58,7 @@ export default async function ContestDetailPage({
           {contest.heuristic && !contest.heuristic.scoring?<span> / {t("No WA penalty")}</span>:<>{t(" / Penalty:")}{contest.penaltyMinutes}{t(" minutes")}{contest.heuristic?.scoring ? <> ({t("Standard Problems Only")})</> : null}</>}
         </p>
       </section>
-      <ContestLivePanel initial={initial} signedIn={!!user} />
+      <ContestLivePanel initial={initial} signedIn={!!user} friends={await friendIds(user?.id)} />
     </div>
   );
 }

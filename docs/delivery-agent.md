@@ -53,6 +53,7 @@ This process does not bind a port. It exposes only:
 | --- | --- |
 | `get_game` | Fetch the Delivery Duel protocol and starter code |
 | `list_opponents` | Find published bots whose owners allow trials. Pass the returned `next` cursor as `after` for the next page. |
+| `list_following` | Read the signed-in owner's followed players, with optional `after` cursor. Requires an explicit `social:read` grant. |
 | `run_trial` | Send code content to a private, unranked trial |
 | `get_trial` | Read the caller's trial status, summary, and replay URL |
 | `prepare_registration` | Create a browser review link from the exact tested code |
@@ -76,6 +77,9 @@ Set `opponentVersionId` on `run_trial` to use a bot returned by
 no longer eligible before submission, choose again rather than falling back
 to the standard courier. Once accepted, the trial stays pinned to the chosen
 version. Always reuse the same opponent and code when retrying a request key.
+Select **Read following list** when issuing a new token to use `list_following`
+or restrict `list_opponents` using `following: true`. This scope cannot
+follow, send invitations, accept matches, or bypass opponent consent.
 Set optional `scenario` in `run_trial`, for example
 `{"map":"bottleneck","seed":783,"flipped":true}`. The maps are
 `classic`, `short`, `long` and `bottleneck`. Seeds are integers from 0 to

@@ -74,6 +74,7 @@ jobs:
       - run: npm run db:delivery:agent && npm run db:delivery:agent
       - run: npm run db:delivery:trial-consent && npm run db:delivery:trial-consent
       - run: npm run db:agent-tools && npm run db:agent-tools
+      - run: npm run db:social && npm run db:social
       - run: npm run test:delivery:integration
       - run: npm run build
         env:

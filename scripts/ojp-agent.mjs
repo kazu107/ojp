@@ -99,8 +99,13 @@ function clientFromEnvironment() {
 
   return {
     get_game: () => request("/game"),
-    list_opponents: ({ after }) => request("/opponents" +
-      (after === undefined ? "" : "?after=" + assertUuid(after, "Opponent cursor"))),
+    list_opponents: ({ after, following }) => {
+      const params = new URLSearchParams();
+      if (after !== undefined) params.set("after", assertUuid(after, "Opponent cursor"));
+      if (following !== undefined && typeof following !== "boolean") throw new Error("following must be a boolean");
+      if (following) params.set("following","1");
+      return request("/opponents" + (params.size ? "?" + params : ""));
+    },
     run_trial: async args => {
       const key = args.requestKey === undefined ? randomUUID() : assertUuid(args.requestKey, "Request key");
       const opponent = args.opponentVersionId === undefined ? undefined : assertUuid(args.opponentVersionId, "Opponent version ID");
@@ -124,6 +129,7 @@ function clientFromEnvironment() {
       return request("/drafts/" + draftId + "/submit", { sourceDigest: args.sourceDigest });
     },
     get_registration: args => query("get_registration", args),
+    list_following: args => query("list_following", args),
     get_replay: args => query("get_replay", args),
     get_delivery_comparison: args => query("get_delivery_comparison", args),
     compare_delivery: async args => {
@@ -169,7 +175,8 @@ const tools = [
   { name: "get_game", description: "Get Delivery Duel rules, protocol and starter code. Read-only.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "list_opponents", description: "List published bots whose owners allow private unranked trials. Pass the next cursor as after to continue.",
-    inputSchema: { type: "object", properties: { after: { type: "string", format: "uuid" } }, additionalProperties: false } },
+    inputSchema: { type: "object", properties: { after: { type: "string", format: "uuid" },
+      following: {type:"boolean",description:"Only include players you follow."} }, additionalProperties: false } },
   { name: "run_trial", description: "Queue a private unranked trial. If retrying the same request, reuse its requestKey.",
     inputSchema: { type: "object", properties: {
       ...sourceSchema, requestKey: { type: "string", format: "uuid" },
@@ -189,6 +196,7 @@ const tools = [
       draftId: { type: "string", format: "uuid" },
       sourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Exact sourceDigest returned by prepare_registration" },
     }, required: ["draftId", "sourceDigest"], additionalProperties: false } },
+  tool("list_following", "Read your own following list with explicit social read permission. Use next as after.", {after:textId}, [], readOnly),
   tool("get_registration", "Get your registered version, placement progress, standings and change from its prior published baseline.",
     { versionId: id }, [], readOnly),
   tool("get_replay", "Read up to 25 turns of an accessible Delivery Duel replay, including actions, scoring events and major score swings.",

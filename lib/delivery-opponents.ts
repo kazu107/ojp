@@ -18,6 +18,8 @@ async function readCandidates(viewerId: string, filter: Prisma.Sql, db: Prisma.T
     JOIN "DeliveryLadderEntry" ladder ON ladder."userId" = consent."userId"
     JOIN "DeliveryBotVersion" v ON v.id = ladder."rankedVersionId" AND v."userId" = consent."userId"
     WHERE consent."userId" <> ${viewerId} AND ladder.state IN ('pending', 'rated')
+      AND NOT EXISTS (SELECT 1 FROM "SocialEdge" e WHERE e.kind='block' AND
+        ((e.actor=${viewerId} AND e.target=consent."userId") OR (e.target=${viewerId} AND e.actor=consent."userId")))
       AND ladder."activeVersionId" IS NOT NULL AND ${filter}
     ORDER BY v.id
     LIMIT ${limit}
@@ -32,9 +34,10 @@ async function describe(candidates: Candidate[], db: Prisma.TransactionClient): 
   });
 }
 
-export async function listDeliveryTrialOpponents(viewerId: string, after?: string) {
+export async function listDeliveryTrialOpponents(viewerId: string, after?: string, following=false) {
   if (!deliveryLadderEnabled()) return { opponents: [], next: null };
-  const candidates = await readCandidates(viewerId, after ? Prisma.sql`v.id > ${after}` : Prisma.sql`TRUE`, prisma, PAGE_SIZE + 1);
+  const candidates = await readCandidates(viewerId, Prisma.sql`v.id > ${after??""} AND
+    (NOT ${following} OR EXISTS(SELECT 1 FROM "SocialEdge" e WHERE e.actor=${viewerId} AND e.target=consent."userId" AND e.kind='follow'))`, prisma, PAGE_SIZE + 1);
   const page = candidates.slice(0, PAGE_SIZE);
   return {
     opponents: await describe(page, prisma),

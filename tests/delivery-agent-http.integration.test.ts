@@ -98,8 +98,29 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     const { user } = await json("/api/me", 200, { cookie: alice });
     const { user: opponentUser } = await json("/api/me", 200, { cookie: bob });
     const { user: browserUser } = await json("/api/me", 200, { cookie: charlie });
+    const social = (cookie:string,action:string,target:string,expected=200,extra:object={}) =>
+      json("/api/social", expected, {cookie,body:{action,target,...extra}});
+    await request("/users",200);
+    await request("/users/"+user.id,200);
+    await request("/api/social",403,{cookie:alice,origin:"https://example.invalid",body:{action:"follow",target:opponentUser.id}});
+    await social(alice,"follow",user.id,400);
+    await social(alice,"follow",opponentUser.id);
+    await social(alice,"follow",opponentUser.id);
+    assert.equal((await json("/api/social",200,{cookie:bob})).unread,1);
+    await social(bob,"follow",user.id);
+    await social(alice,"read","");
+    assert.equal((await json("/api/social",200,{cookie:alice})).unread,0);
+    await social(bob,"settings","",200,{activity:"mutual",lists:"private",invites:"mutual",disabled:[]});
+    assert.match(await (await request("/users/"+opponentUser.id,200,{cookie:"ojp_locale=en"})).text(),/Activity is private/);
+    assert.match(await (await request("/users/"+opponentUser.id,200,{cookie:alice})).text(),/Rival comparison/);
+    await request("/friends/settings",200,{cookie:alice});
+    await request("/notifications",200,{cookie:bob});
+    await request("/?feed=following",200,{cookie:alice});
+    await request("/submissions?mine=following",200,{cookie:alice});
     await request(browser + "/tokens", 403, { cookie: alice, origin: "https://other.invalid", body: { label: "Test", allowDrafts: true } });
-    const basic = await issue(alice, false), capable = await issue(alice, true), other = await issue(bob, false);
+    const basic = await issue(alice, false), other = await issue(bob, false);
+    const capable = await json(browser+"/tokens",201,{cookie:alice,body:{label:"Social",allowDrafts:true,socialRead:true}});
+    await request(toolsPath+"list_following",403,{token:basic.secret,body:{}});
     const ranked = await issue(alice, false, true), otherRanked = await issue(bob, false, true);
     assert.deepEqual(ranked.token.scopes, ["delivery:read", "delivery:trial", "delivery:prepare", "delivery:submit"]);
     assert.ok(!capable.token.scopes.includes("delivery:submit"));
@@ -160,8 +181,11 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
     assert.deepEqual((await mcp.listTools()).tools.map(tool => tool.name).sort(),
       ["compare_delivery", "compare_heuristic", "get_delivery_comparison", "get_game", "get_heuristic_comparison",
         "get_practice_problem", "get_practice_submission", "get_registration", "get_replay", "get_trial",
-        "list_opponents", "prepare_registration", "run_trial", "submit_practice", "submit_registration"]);
+      "list_following", "list_opponents", "prepare_registration", "run_trial", "submit_practice", "submit_registration"]);
+    assert.deepEqual((await toolFor(mcp,"list_following")).players,[{id:opponentUser.id,username:opponentUser.username,mutual:true}]);
     const directory = toolData(await mcp.callTool({ name: "list_opponents", arguments: {} }));
+    const following = await toolFor(mcp,"list_opponents",{following:true});
+    assert.equal((following.opponents as unknown[]).length,1);
     const listed = (directory.opponents as Record<string, unknown>[]).find(item => item.opponentVersionId === opponentVersionId);
     assert.deepEqual(listed, { opponentVersionId, botName: registered.name, username: opponentUser.username });
     const key = randomUUID(), toolTrial = toolData(await mcp.callTool({ name: "run_trial", arguments: { ...targetedSource, requestKey: key } }));
@@ -356,6 +380,39 @@ test("MCP trials, registration, replay, paired comparisons and public practice j
         Array(2).fill([matches[0].rules, matches[0].seed, matches[0].flipped, user.id, null]));
     }
 
+    await db.deliveryLadderEntry.update({where:{userId:opponentUser.id},data:{state:"rated",rankedVersionId:replacement.id,rankedName:replacement.name}});
+    await social(alice,"invite","",200,{players:[opponentUser.id]});
+    const room=await db.socialRoom.findFirstOrThrow({where:{host:user.id}});
+    await social(charlie,"accept",room.id,404);
+    await social(bob,"accept",room.id);
+    await social(bob,"accept",room.id,404);
+    const games=await db.socialGame.findMany({where:{roomId:room.id}});
+    assert.equal(games.length,1);
+    const replayPath="/games/delivery/matches/"+games[0].id;
+    await request(replayPath,404);
+    await request(replayPath,404,{cookie:charlie});
+    await until(async()=>({status:(await db.deliveryMatch.findUniqueOrThrow({where:{id:games[0].id}})).status}),r=>r.status==="completed");
+    await request(replayPath,200,{cookie:bob});
+    await request("/friends",200,{cookie:alice});
+    const third=await json(gamePath,201,{cookie:charlie,body:{action:"register",name:"Third",...bots.wait}});
+    await db.deliveryLadderEntry.update({where:{userId:browserUser.id},data:{state:"rated",rankedVersionId:third.id,rankedName:third.name}});
+    await social(alice,"follow",browserUser.id);
+    await social(charlie,"follow",user.id);
+    await social(alice,"invite","",200,{players:[opponentUser.id,browserUser.id]});
+    const tournament=await db.socialRoom.findFirstOrThrow({where:{host:user.id,status:"pending"}});
+    await social(bob,"accept",tournament.id);
+    assert.equal(await db.socialGame.count({where:{roomId:tournament.id}}),0);
+    await social(charlie,"accept",tournament.id);
+    const fixtures=await db.socialGame.findMany({where:{roomId:tournament.id}});
+    assert.equal(fixtures.length,3);
+    await until(async()=>({count:await db.deliveryMatch.count({where:{id:{in:fixtures.map(f=>f.id)},status:"completed",evaluationId:null}})}),r=>r.count===3);
+    await social(alice,"unfollow",browserUser.id);
+    await social(alice,"mute",opponentUser.id);
+    await social(alice,"block",opponentUser.id);
+    await request(replayPath,404,{cookie:bob});
+    await social(bob,"follow",user.id,403);
+    assert.equal(await db.socialEdge.count({where:{kind:"follow",actor:{in:[user.id,opponentUser.id]}}}),0);
+    await social(alice,"unblock",opponentUser.id);
     const taskAccess = await json(browser + "/tokens", 201, { cookie: alice, body: { label: "Practice", allowDrafts: false,
       practiceSubmit: true, practiceCompare: true } });
     const readAccess = await json(browser + "/tokens", 201, { cookie: bob, body: { label: "Read practice", allowDrafts: false,

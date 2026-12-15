@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ActivityList, SocialNav } from "@/components/social";
+import { graph } from "@/lib/social-graph";
 import { getI18n } from "@/lib/i18n/server";
 import { SiteIcon } from "@/components/site-icon";
 import { StatusBadge } from "@/components/status-badge";
@@ -7,7 +9,7 @@ import { canCreateProblemByRole, getProblemById, getContestStatus, listAnnouncem
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage({searchParams}:{searchParams:Promise<{feed?:string}>}) {
   const { t, locale } = await getI18n();
   const me = await getOptionalCurrentUser();
   const problems = listPublicProblems();
@@ -15,6 +17,13 @@ export default async function HomePage() {
   const submissions = listRecentSubmissions(8);
   const announcements = listAnnouncementsForViewer(me?.id ?? "guest").slice(0, 5);
   const latestContest = contests[0];
+  const following = me?.status==="active" && (await searchParams).feed==="following";
+  const tabs=me?.status==="active"?<nav className="button-row">
+    <Link className={"button "+(following?"button-secondary":"button-primary")} href="/">{t("Dashboard")}</Link>
+    <Link className={"button "+(following?"button-primary":"button-secondary")} href="/?feed=following">{t("Following")}</Link>
+  </nav>:null;
+  if(following && me)return <div className="page stack"><h1 className="page-title">{t("Following")}</h1>
+    {tabs}<SocialNav/><ActivityList g={await graph(me.id)}/></div>;
 
   return (
     <div className="page dashboard-page">
@@ -27,6 +36,7 @@ export default async function HomePage() {
           <Link href="/problems" className="button button-primary">{t("Browse Problems")}<SiteIcon name="arrow" /></Link>
         </div>
       </section>
+      {tabs}
       <nav className="dashboard-shortcuts" aria-label={t("Quick access")}>
         {[
           { href: "/problems", label: "Problems", icon: "problems" as const },

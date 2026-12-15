@@ -382,7 +382,7 @@ async function executeDeliveryMatch(job: DeliveryMatch, claimedAt: number) {
       if (!id) throw new Error("Missing delivery bot version");
       return prisma.deliveryBotVersion.findUniqueOrThrow({ where: { id }, select: { sourceCode: true, language: true } });
     };
-    const a = job.evaluationId ? await load(job.versionA) : parseDeliveryBotSource(job.trialSource);
+    const a = job.evaluationId || job.versionA ? await load(job.versionA) : parseDeliveryBotSource(job.trialSource);
     const b = job.evaluationId || job.versionB ? await load(job.versionB) : null;
     const result = await playDeliveryMatch(job.seed, job.flipped, [a, b], {
       map, versions: [job.versionA, job.versionB], queuedMs: Math.max(0, claimedAt - job.createdAt.getTime()),
@@ -451,11 +451,20 @@ export async function deliveryOverview(userId?: string, evaluationId?: string, v
 
 export async function readDeliveryMatch(id: string, viewerId?: string) {
   guardEnabled();
+  const shared = viewerId ? await prisma.socialGame.findFirst({where:{id,room:{players:{has:viewerId},status:"playing"}},
+    select:{room:{select:{players:true}}}}) : null;
+  if(shared && viewerId){
+    const blocked=await prisma.socialEdge.findFirst({where:{kind:"block",OR:[
+      {actor:viewerId,target:{in:shared.room.players}},{target:viewerId,actor:{in:shared.room.players}},
+    ]}});
+    if(blocked)return null;
+  }
   // Do not hydrate any program/source code on the replay read path.
   const match = await prisma.deliveryMatch.findFirst({
     where: { id, OR: [
       { evaluation: { status: "published" }, status: "completed" },
       ...(viewerId ? [{ ownerId: viewerId }] : []),
+      ...(shared ? [{ evaluationId:null, ownerId:null, versionA:{not:null} }] : []),
     ] },
     select: { id: true, status: true, versionA: true, versionB: true, result: true, seed: true, flipped: true, rules: true,
       evaluation: { select: { entries: true } } },
@@ -473,7 +482,8 @@ export async function readDeliveryMatch(id: string, viewerId?: string) {
     if (!result?.frames) return null;
   }
   return { status: match.status, result, reused, scenario: readDeliveryScenario(match),
-    trialOpponentName: match.evaluation ? null : await deliveryTrialOpponentName(match.versionB),
+    trialOpponentName: match.evaluation || shared ? null : await deliveryTrialOpponentName(match.versionB),
     names: match.evaluation ? [match.versionA, match.versionB].map(v =>
-      (match.evaluation!.entries as ArenaEntry[]).find(e => e.versionId === v)?.name) : undefined };
+      (match.evaluation!.entries as ArenaEntry[]).find(e => e.versionId === v)?.name) :
+      shared ? await Promise.all([match.versionA,match.versionB].map(async v=>await deliveryTrialOpponentName(v)??undefined)) : undefined };
 }

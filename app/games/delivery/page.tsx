@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { friendIds } from "@/lib/social-graph";
+import { FriendsToggle } from "@/components/social";
 import { notFound } from "next/navigation";
 import { DeliveryAdmin, DeliveryBotEditor, DeliveryRefresh, DeliveryTrialConsent } from "@/components/delivery-controls";
 import { DeliveryLadderPanel } from "@/components/delivery-ladder-panel";
@@ -13,7 +15,7 @@ import { deliveryTrialOpponentsForVersions, isDeliveryVersionId } from "@/lib/de
 
 export const dynamic = "force-dynamic";
 export default async function DeliveryPage({ searchParams }: {
-  searchParams: Promise<{ evaluation?: string; view?: string; replays?: string; rankPage?: string; opponent?: string }>;
+  searchParams: Promise<{ evaluation?: string; view?: string; replays?: string; rankPage?: string; opponent?: string; friends?:string }>;
 }) {
   if (!deliveryEnabled()) notFound();
   const { locale, t } = await getI18n();
@@ -23,8 +25,9 @@ export default async function DeliveryPage({ searchParams }: {
   const continuous = deliveryLadderEnabled();
   const archive = view === "official" || Boolean(selected);
   const rawRankPage = Number(rankPage);
+  const friends=eligible && (await searchParams).friends==="1"?await friendIds(eligible.id):undefined;
   const ladder = continuous && !archive ? await deliveryLadderOverview(eligible?.id,
-    Number.isSafeInteger(rawRankPage) ? rawRankPage : 1) : null;
+    Number.isSafeInteger(rawRankPage) ? rawRankPage : 1,friends) : null;
   const rawPage = Number(replays);
   const page = Number.isSafeInteger(rawPage) ? Math.max(1, Math.min(rawPage, 250)) : 1;
   const arena = ladder ? null : await deliveryOverview(eligible?.id, selected, archive ? "official" : "live", page);
@@ -78,7 +81,9 @@ export default async function DeliveryPage({ searchParams }: {
 UP | DOWN | LEFT | RIGHT | WAIT | PICKUP id | DELIVER id`}</pre>
       <p>{t("Seat and owner are 0 (A) or 1 (B); an unclaimed order has owner -1. Legal actions that cannot be applied become WAIT.")}</p>
     </details>
-    {ladder ? <DeliveryLadderPanel arena={ladder} t={t} opponentIds={opponentIds} /> : null}
+    {ladder && eligible?<div className="button-row"><FriendsToggle base="/games/delivery" selected={!!friends}/>
+      <Link href="/friends" className="button button-secondary">{t("Friends tournament")}</Link></div>:null}
+    {ladder ? <DeliveryLadderPanel arena={ladder} t={t} opponentIds={opponentIds} friends={!!friends} /> : null}
     {arena ? <section className="panel stack">
       <h2 className="panel-title">{t("Delivery standings")}</h2>
       {arena.liveAvailable || continuous ? <nav className="button-row" aria-label={t("Delivery standings")}>

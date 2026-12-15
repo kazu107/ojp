@@ -1,5 +1,7 @@
 import {scoreString} from "@/lib/heuristic-score";
 import {prisma} from "@/lib/db/prisma";
+import { friendIds } from "@/lib/social-graph";
+import { PlayerLink } from "@/components/social";
 import { advancedKeys, columns, ranges, readQuery, searchSubmissions, sortSettings, type Column } from "@/lib/submission-search";
 import { SUBMISSION_LANGUAGES as LANGUAGE_FILTER_VALUES } from "@/lib/languages";
 
@@ -58,13 +60,14 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
   const mineRequested = raw.mine === "1";
   const effectiveMine = mineRequested && !!me;
 
+  const following = raw.mine === "following" ? new Set((await friendIds(me?.id)).filter(id=>id!==me?.id)) : null;
   const submissions = listSubmissionsForViewer(me?.id ?? "guest", {
     userId: effectiveMine ? me?.id : raw.userId?.trim() || undefined,
     problemId: raw.problemId?.trim() || undefined,
     contestId: raw.contestId?.trim() || undefined,
     status: parseStatusFilter(raw.status),
     language: parseLanguageFilter(raw.language),
-  });
+  }).filter(s=>!following || following.has(s.userId));
 
   const hasWaitingSubmission = submissions.some((submission) =>
     isWaitingSubmissionStatus(submission.status),
@@ -112,9 +115,10 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
           <div className="form-grid">
             <label className="field">
               <span className="field-label">{t("Mine")}</span>
-              <select className="select" name="mine" defaultValue={raw.mine === "1" ? "1" : "0"}>
+              <select className="select" name="mine" defaultValue={following ? "following" : raw.mine === "1" ? "1" : "0"}>
                 <option value="0">{t("All")}</option>
                 <option value="1">{t("Only me")}</option>
+                {me?<option value="following">{t("Following")}</option>:null}
               </select>
             </label>
 
@@ -252,7 +256,7 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
                 </tr>
               </thead>
               <tbody>
-                {results.items.map(({ submission, user, score }) => {
+                {results.items.map(({ submission, score }) => {
                   const problem = problems.get(submission.problemId);
                   return (
                     <tr key={submission.id}>
@@ -261,7 +265,7 @@ export default async function SubmissionsPage({ searchParams }: SubmissionsPageP
                           {submission.id}
                         </Link>
                       </td>
-                      <td>{user}</td>
+                      <td><PlayerLink id={submission.userId}/></td>
                       <td>
                         {problem ? (
                           <Link className="link" href={`/problems/${problem.id}`}>

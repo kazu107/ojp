@@ -149,6 +149,7 @@ export async function settleLadderPair(tx: Prisma.TransactionClient, id: string,
     await tx.deliveryEvaluation.update({ where: { id }, data: { status: "failed" } });
     return;
   }
+  const changes = new Map<string,number>();
   for (const seat of [0, 1] as const) {
     if (placing && seat === 1) break; // Calibration does not change the opponent's rating.
     const [me, other] = seat === 0 ? [first, second] : [second, first];
@@ -158,6 +159,7 @@ export async function settleLadderPair(tx: Prisma.TransactionClient, id: string,
     const invalid = placing && (games.every(game => game.faults[seat] === "Bot compilation failed") ||
       (sets >= DELIVERY_PLACEMENT_SETS && cleanGames === 0));
     const rated = !invalid && (!placing || sets >= DELIVERY_PLACEMENT_SETS);
+    if(rated && me.rankedVersionId) changes.set(me.userId,result.rating-result.deviation);
     await tx.deliveryLadderEntry.update({ where: { userId: me.userId }, data: {
       ...result, sets, cleanGames, state: invalid ? "invalid" : rated ? "rated" : "pending",
       recentOpponentIds: recent(me, other.userId), dueAt: now, availableAt: now,
@@ -165,11 +167,27 @@ export async function settleLadderPair(tx: Prisma.TransactionClient, id: string,
         rankedDeviation: result.deviation, rankedScore: result.rating - result.deviation, rankedSets: sets } : {}),
     } });
   }
+  if(changes.size){
+    const edges=await tx.socialEdge.findMany({where:{kind:"follow",OR:[
+      {target:{in:[...changes.keys()]}},{actor:{in:[...changes.keys()]}}
+    ]}});
+    if(edges.length){
+      const followers=await tx.deliveryLadderEntry.findMany({where:{userId:{in:edges.flatMap(e=>[e.actor,e.target])},rankedVersionId:{not:null},state:{in:ACTIVE}}});
+      for(const edge of edges){
+        const follower=followers.find(f=>f.userId===edge.actor);
+        const leader=followers.find(f=>f.userId===edge.target);
+        const old=[first,second].find(f=>f.userId===edge.target)??leader;
+        const before=[first,second].find(f=>f.userId===edge.actor)??follower;
+        if(follower && before && leader && old?.rankedVersionId && old.rankedScore<=before.rankedScore && leader.rankedScore>follower.rankedScore)
+          await tx.socialNotice.create({data:{id:randomUUID(),recipient:edge.actor,actor:edge.target,kind:"passed"}});
+      }
+    }
+  }
   await tx.deliveryEvaluation.update({ where: { id }, data: { status: "published", publishedAt: now } });
 }
 
-export async function deliveryLadderOverview(userId?: string, requestedPage = 1) {
-  const rankedFilter = { state: { in: ACTIVE }, rankedVersionId: { not: null } };
+export async function deliveryLadderOverview(userId?: string, requestedPage = 1, friends?:string[]) {
+  const rankedFilter = { state: { in: ACTIVE }, rankedVersionId: { not: null }, ...(friends?{userId:{in:friends}}:{}) };
   const [count, eligible, rankedCount, me, bot, trials, pairs] = await Promise.all([
     prisma.deliveryLadderEntry.count({ where: { activeVersionId: { not: null } } }),
     prisma.deliveryLadderEntry.count({ where: { state: { in: ACTIVE } } }),

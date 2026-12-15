@@ -14,6 +14,7 @@ const links: { href: string; label: string; icon: SiteIconName }[] = [
   { href: "/contests", label: "Contests", icon: "contests" },
   { href: "/submissions", label: "Submissions", icon: "submissions" },
   { href: "/ratings", label: "Ratings", icon: "ratings" },
+  { href: "/users", label: "Players", icon: "profile" },
 ];
 
 export function SiteNavigation({ signedIn, isAdmin, canCreateProblem, children }: {

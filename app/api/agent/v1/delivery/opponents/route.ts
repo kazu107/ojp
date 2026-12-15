@@ -5,9 +5,10 @@ import { DeliveryError } from "@/lib/delivery-store";
 
 export async function GET(request: Request) {
   return agentHandler(async () => {
-    const principal = await requireDeliveryAgent(request, "delivery:read");
+    const following = new URL(request.url).searchParams.get("following")==="1";
+    const principal = await requireDeliveryAgent(request, following ? "social:read" : "delivery:read");
     const after = new URL(request.url).searchParams.get("after");
     if (after !== null && !isDeliveryVersionId(after)) throw new DeliveryError("Invalid opponent cursor");
-    return agentJson(await listDeliveryTrialOpponents(principal.ownerId, after ?? undefined));
+    return agentJson(await listDeliveryTrialOpponents(principal.ownerId, after ?? undefined, following));
   });
 }
